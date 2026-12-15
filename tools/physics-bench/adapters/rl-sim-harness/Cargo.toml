@@ -1,0 +1,27 @@
+# Bench harness for therohero/rl-minecraft-ai training/sim.
+# It compiles the clone's own src/*.rs files unchanged (via #[path]) and drives
+# Arena::step directly so the bench can place players and read exact state.
+[package]
+name = "rl_sim_harness"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "rl_sim_harness"
+path = "src/main.rs"
+
+# Same release profile as the sim, so speed numbers match its build.
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rand = "0.8"
+log = "0.4"
+env_logger = "0.11"
+rayon = "1"
+socket2 = "0.6"

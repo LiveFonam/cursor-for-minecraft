@@ -1,0 +1,8 @@
+# Recordings, audits, reviews and built viewer pages stay local
+*.jsonl
+audits/
+reviews/
+sim/
+gaps-ledger.md
+viewer.html
+findings-*.html

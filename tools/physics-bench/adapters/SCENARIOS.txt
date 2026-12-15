@@ -1,0 +1,59 @@
+Standard scenarios for the physics bench (every contestant runs the ones it supports)
+
+World: flat solid ground, no walls nearby, 20 ticks a second, no ping. "Charged" means at least 25 ticks since the
+player's last swing or attack. Player A is the actor, B the target. Distances are between the two players' feet
+centres, horizontal only. A faces B (or +X when alone) with pitch 0 unless stated. No armour and no effects unless
+stated. Use large health (or reset health) so nobody dies. Each scenario starts from rest, on the ground, after the
+players have stood still long enough to be settled (at least 5 ticks).
+
+Movement (A alone, B absent or 30 blocks away):
+  walk         hold forward for ticks 0..39
+  sprint       hold forward + sprint for ticks 0..39
+  sprint_jump  hold forward + sprint + jump for ticks 0..39
+  stop         hold forward + sprint for ticks 0..19, no input for ticks 20..39
+  Output per scenario: "d": 41 numbers, A's horizontal displacement from the start after k ticks (k = 0..40),
+  and "y": 41 numbers, A's feet height minus the start height.
+
+Knockback (diamond sword in A's hand):
+  kb_still     A and B 2.5 apart, both still and charged. At tick 0 A attacks B (no sprint, on the ground).
+  kb_sprint    A and B 6.0 apart, both still, A charged. From tick 0 A holds forward + sprint toward B and attacks on
+               the first tick where the distance is at most 2.8 (a decision every tick, or every 2 ticks if the
+               contestant only decides every 2 ticks: say which). B never moves on its own.
+  kb_sprint_held  as kb_sprint, but A keeps holding forward + sprint the whole time (never releases sprint) and
+               attacks again every time it is charged (at least 13 ticks since its last attack for a sword) and within
+               2.8, for 100 ticks. The question is whether hits after the first still count as sprint hits.
+  Output per hit: "tick", "dist" at the hit, B's velocity set by the hit "kb_h" (horizontal, blocks a tick) and
+  "kb_y" (vertical), "travel" = B's horizontal displacement 10 ticks after the hit (blocks), A's horizontal speed in
+  blocks a tick over the tick before and the tick after the hit ("a_before", "a_after"), A's sprint flag after the
+  hit, damage dealt.
+
+Damage (A and B 2.5 apart on the ground, no sprint, diamond sword unless stated, health lost by B):
+  dmg_full     charged hit
+  dmg_half     hit 6 ticks after a previous swing (attack strength (6 + 0.5) / 12.5 = 0.52 for a sword)
+  dmg_quarter  hit 3 ticks after a previous swing
+  dmg_crit     A jumps from rest next to B and attacks while falling (not on the ground, fall distance above 0), charged
+  dmg_armor    charged hit, B wears full diamond armour (no enchantments)
+  dmg_prot     charged hit, B wears full diamond armour with Protection IV on all 4 pieces
+  dmg_axe      charged diamond axe hit, no armour
+  Output: "damage" (health lost by B, health units, 20 = full health).
+
+Shield (B holds a shield in the off hand):
+  shield_raise  B starts using the shield at tick 0, A (charged, 2.5 away) hits at tick k, one trial per k = 1..10.
+                Output "blocked": list of 0/1 per k. Raise delay = first k that is blocked.
+  shield_disable B has held the shield up for 20 ticks, A hits with a charged diamond axe. Output "disable_ticks":
+                how many ticks until B's shield can block again.
+
+Arrows (A with a bow, pitch 0, facing +X):
+  bow_full     draw for 25 ticks, release. Output "speed0" (arrow speed in blocks a tick on its first tick) and
+               "path": the arrow's [dx, dy] from the launch point for each of the next 30 ticks.
+
+Speed: report arena ticks per second (one 20 Hz tick of one 1v1 arena) at the contestant's best batch on this machine,
+and say the batch size and the hardware (CPU core count used or GPU).
+
+Write results as JSON to tools/physics-bench/results/<contestant>.json:
+  {"contestant": "...", "version": "commit or build", "scenarios": {"walk": {"d": [...], "y": [...]}, ...,
+   "kb_sprint": {"hits": [{"tick":..,"dist":..,"kb_h":..,"kb_y":..,"travel":..,"a_before":..,"a_after":..,
+   "a_sprint_after":..,"damage":..}]}, "dmg_full": {"damage": ..}, ...},
+   "unsupported": {"scenario": "why"}, "speed": {"arena_ticks_per_s": .., "batch": .., "hardware": ".."},
+   "notes": ["how each scenario was driven, anything approximated"]}
+Never fill a number that was not produced by running the contestant.

@@ -1,0 +1,422 @@
+<title>Arena Bench</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:opsz,wght@6..72,500&family=Inter:wght@400;500;600&display=swap">
+<style>
+/* Layout: an AI benchmark site. A grey strip, a switch between fighters and simulators, then one white card per metric,
+   each a vertical bar chart with values inside the bars, dotted gridlines and rotated names with a family mark. */
+:root {
+  --page: #ffffff;
+  --strip: #f0f0f1;
+  --card: #ffffff;
+  --line: #e4e4e6;
+  --grid: #d4d4d8;
+  --ink: #111113;
+  --ink-2: #6b6b73;
+  --ink-3: #9a9aa2;
+  --ours: #cdebc9;
+  --ours-ink: #2f6b33;
+  --alt: #e4e4e7;
+  --alt-ink: #6b6b73;
+  --other: #e6dcf8;
+  --other-ink: #7a62a8;
+  --orange: #fde0c2;
+  --orange-ink: #b26a2a;
+  --real: #1c1c1e;
+  --real-ink: #ffffff;
+  --pill: #111113;
+  --pill-ink: #ffffff;
+  --mark: #fde68a;
+  --serif: "Newsreader", "Iowan Old Style", Georgia, serif;
+  --sans: "Inter", "Segoe UI", system-ui, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --page: #0f0f11; --strip: #18181b; --card: #141416; --line: #2a2a2e; --grid: #3a3a40;
+    --ink: #f2f2f4; --ink-2: #a1a1aa; --ink-3: #71717a;
+    --ours: #2c4a30; --ours-ink: #bfe5bf; --alt: #3a3a40; --alt-ink: #c4c4cc;
+    --other: #3e3354; --other-ink: #d2c3f0; --orange: #4d3a26; --orange-ink: #f3c79a; --real: #f2f2f4; --real-ink: #111113;
+    --pill: #f2f2f4; --pill-ink: #111113; --mark: #7a5a10;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --page: #0f0f11; --strip: #18181b; --card: #141416; --line: #2a2a2e; --grid: #3a3a40;
+  --ink: #f2f2f4; --ink-2: #a1a1aa; --ink-3: #71717a;
+  --ours: #2c4a30; --ours-ink: #bfe5bf; --alt: #3a3a40; --alt-ink: #c4c4cc;
+  --other: #3e3354; --other-ink: #d2c3f0; --orange: #4d3a26; --orange-ink: #f3c79a; --real: #f2f2f4; --real-ink: #111113;
+  --pill: #f2f2f4; --pill-ink: #111113; --mark: #7a5a10;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 14px/1.5 var(--sans); }
+mark { background: var(--mark); color: inherit; }
+.strip { height: 28px; background: var(--strip); }
+.wrap { max-width: 900px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 20px 64px; display: grid; gap: 22px; }
+.bar-top { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.title { display: grid; gap: 2px; }
+.title h1 { font: 500 30px/1.1 var(--serif); margin: 0; letter-spacing: -0.01em; }
+.title p { margin: 0; color: var(--ink-2); font-size: 13px; }
+.seg { display: inline-flex; background: var(--strip); border-radius: 12px; padding: 4px; gap: 2px; }
+.seg button { font: 500 14px var(--sans); border: 0; background: transparent; color: var(--ink); padding: 8px 12px; border-radius: 9px; cursor: pointer; }
+.seg button[aria-pressed="true"] { background: var(--pill); color: var(--pill-ink); }
+.seg button:focus-visible, .btn:focus-visible, [contenteditable]:focus-visible { outline: 2px solid #8b5cf6; outline-offset: 2px; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 22px 20px 16px; display: grid; gap: 4px; }
+.card h2 { display: flex; align-items: center; gap: 12px; font: 500 30px/1.15 var(--serif); margin: 0; letter-spacing: -0.01em; }
+.card h2 i { width: 20px; height: 20px; flex: none; }
+.sub { color: var(--ink-3); font-size: 14px; margin: 6px 0 14px; }
+.chart { overflow-x: auto; }
+.plot { position: relative; height: 170px; display: flex; align-items: flex-end; justify-content: center; gap: 22px; padding: 0 24px; min-width: max-content;
+  background-image: repeating-linear-gradient(to right, var(--grid) 0 3px, transparent 3px 7px), repeating-linear-gradient(to right, var(--grid) 0 3px, transparent 3px 7px), repeating-linear-gradient(to right, var(--grid) 0 3px, transparent 3px 7px), repeating-linear-gradient(to right, var(--grid) 0 3px, transparent 3px 7px);
+  background-size: 100% 1px, 100% 1px, 100% 1px, 100% 1px;
+  background-position: 0 0, 0 33.33%, 0 66.66%, 0 100%;
+  background-repeat: no-repeat; }
+.col { position: relative; z-index: 1; width: 58px; height: 100%; display: flex; align-items: flex-end; justify-content: center; }
+.b { width: 58px; border-radius: 4px 4px 0 0; display: flex; justify-content: center; padding-top: 0; font: 500 14px var(--sans); font-variant-numeric: tabular-nums; position: relative; }
+.b span { position: absolute; top: 50%; transform: translateY(-50%); }
+.b.tiny span { position: absolute; top: auto; bottom: calc(100% + 4px); transform: none; color: var(--ink) !important; }
+.b.ours { background: var(--ours); color: var(--ours-ink); }
+.b.alt { background: var(--alt); color: var(--alt-ink); }
+.b.other { background: var(--other); color: var(--other-ink); }
+.b.orange { background: var(--orange); color: var(--orange-ink); }
+.b.real { background: var(--real); color: var(--real-ink); }
+.refline { position: absolute; left: 0; right: 0; z-index: 2; border-top: 2px dashed var(--real); pointer-events: none; }
+.refline em { position: absolute; right: 4px; bottom: 3px; font: 600 11px var(--sans); font-style: normal; color: var(--real); background: var(--card); padding: 0 4px; border-radius: 3px; }
+.intro { display: grid; gap: 6px; }
+.lead { font: 500 26px/1.2 var(--serif); margin: 0; letter-spacing: -0.01em; text-wrap: balance; }
+.carousel { position: relative; display: grid; gap: 10px; }
+.viewport { overflow: hidden; border-radius: 12px; }
+.track { display: flex; }
+.slide { flex: 0 0 100%; min-width: 0; padding: 0 2px; }
+.slide .simcard { min-height: 220px; }
+.carousel .nav { position: absolute; top: 96px; width: 34px; height: 34px; border-radius: 50%; border: 1px solid var(--line); background: var(--card); color: var(--ink); font: 500 22px/1 var(--sans); cursor: pointer; z-index: 3; box-shadow: 0 2px 8px rgba(0,0,0,0.08); }
+.carousel .prev { left: -12px; }
+.carousel .next { right: -12px; }
+.carousel .nav:focus-visible, .dots button:focus-visible { outline: 2px solid var(--ours-ink); outline-offset: 2px; }
+.dots { display: flex; gap: 6px; justify-content: center; }
+.dots button { width: 8px; height: 8px; border-radius: 50%; border: 0; background: var(--grid); cursor: pointer; padding: 0; }
+.dots button[aria-current="true"] { background: var(--ours-ink); width: 22px; border-radius: 99px; }
+@media (prefers-reduced-motion: no-preference) { .track { transition: transform 0.6s ease; } }
+.simgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 12px; }
+@media (max-width: 520px) { .simgrid { grid-template-columns: 1fr; } }
+.simcard { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; display: grid; gap: 8px; align-content: start; }
+.simcard.is-ours { border-color: var(--ours-ink); background: linear-gradient(180deg, var(--ours), var(--card) 70%); }
+.simhead { display: flex; align-items: center; gap: 8px; }
+.simhead svg { width: 16px; height: 16px; }
+.simhead b { font: 500 22px/1.1 var(--serif); }
+.tag { font: 600 11px var(--sans); text-transform: uppercase; letter-spacing: 0.08em; background: var(--ours-ink); color: var(--card); border-radius: 99px; padding: 2px 8px; }
+.simcard p { margin: 0; color: var(--ink-2); font-size: 13.5px; }
+.feats { display: flex; flex-wrap: wrap; gap: 6px; }
+.feats span { font: 500 12px var(--sans); background: var(--strip); color: var(--ink); border-radius: 6px; padding: 3px 8px; }
+.runs { font-size: 12px; color: var(--ink-3); }
+.legendbar { display: flex; gap: 18px; flex-wrap: wrap; font-size: 13px; color: var(--ink-2); padding: 4px 2px; }
+.legendbar span { display: inline-flex; gap: 8px; align-items: center; }
+.legendbar i { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
+.names { display: flex; justify-content: center; gap: 22px; padding: 8px 24px 0; min-width: max-content; height: 150px; }
+.name { width: 58px; position: relative; display: flex; flex-direction: column; align-items: center; }
+.name svg { width: 15px; height: 15px; flex: none; }
+.name .lbl { position: absolute; top: 24px; right: 50%; transform-origin: top right; transform: rotate(-50deg); white-space: nowrap; font: 500 12.5px/1.2 var(--sans); color: var(--ink); }
+.foot { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; color: var(--ink-3); font-size: 12px; margin-top: 8px; }
+.keys { display: flex; gap: 14px; flex-wrap: wrap; }
+.keys span { display: inline-flex; gap: 6px; align-items: center; }
+.keys i { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
+.note { color: var(--ink-2); font-size: 13px; margin: 0; max-width: 72ch; }
+.btn { font: 500 12px var(--sans); color: var(--ink-2); background: transparent; border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; cursor: pointer; }
+[data-edit]:hover { box-shadow: 0 0 0 1px var(--line); border-radius: 3px; }
+#tip { position: fixed; z-index: 30; pointer-events: none; background: var(--ink); color: var(--page); font: 12px/1.45 var(--sans); padding: 7px 9px; border-radius: 7px; max-width: 260px; }
+#fmt { position: fixed; z-index: 40; display: flex; gap: 4px; background: var(--card); border: 1px solid var(--line); border-radius: 9px; padding: 4px; box-shadow: 0 8px 24px rgba(0,0,0,0.12); }
+#fmt button { font: 500 12px var(--sans); color: var(--ink); background: var(--strip); border: 0; border-radius: 6px; padding: 5px 9px; cursor: pointer; }
+#edits { position: fixed; inset: 0; z-index: 50; background: rgba(0,0,0,0.35); display: grid; place-items: center; padding: 16px; }
+#edits .box { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; width: min(620px, 100%); display: grid; gap: 10px; }
+#edits textarea { width: 100%; min-height: 200px; background: var(--page); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; font: 12px/1.5 ui-monospace, Consolas, monospace; padding: 10px; }
+.row { display: flex; gap: 8px; }
+@media (prefers-reduced-motion: no-preference) { .b { transition: height 0.5s ease; } }
+</style>
+
+<div class="strip" aria-hidden="true"></div>
+<div class="wrap">
+  <div class="bar-top">
+    <div class="title">
+      <h1>Arena Bench</h1>
+      <p data-edit="date">Minecraft PvP fighters and simulators &middot; Java 1.21.11</p>
+    </div>
+    <div class="seg" role="group" aria-label="View">
+      <button type="button" id="vF" aria-pressed="true">Fighter Comparison</button>
+      <button type="button" id="vS" aria-pressed="false">Simulator Benchmarks</button>
+    </div>
+  </div>
+  <div id="cards" class="wrap" style="padding:0;max-width:none"></div>
+  <p class="note" data-edit="method">Simulated cells are 125 rounds each on a flat arena with the tier test UHC kit. A round that runs out of time counts as a non-win. Physics values come from the real PaperMC 1.21.11 server driven by mineflayer clients. Speeds are not like for like and were taken while 7 training jobs shared the CPU.</p>
+  <div class="row"><button class="btn" id="copyEdits" type="button">Copy my edits</button></div>
+</div>
+<div id="tip" hidden></div>
+<div id="fmt" hidden>
+  <button type="button" data-cmd="bold"><b>B</b></button>
+  <button type="button" data-cmd="mark">Highlight</button>
+  <button type="button" data-cmd="underline"><u>U</u></button>
+  <button type="button" data-cmd="clear">Clear</button>
+</div>
+<div id="edits" hidden><div class="box"><strong>Your edits</strong><textarea id="editsText" readonly aria-label="Your edits"></textarea><div class="row"><button class="btn" id="editsCopy" type="button">Copy</button><button class="btn" id="editsClose" type="button">Close</button></div></div></div>
+
+<script>
+(function () {
+  // family marks under each bar, like the lab logos on an AI benchmark site
+  const ICON = {
+    ours: '<svg viewBox="0 0 16 16" aria-label="ours"><path d="M8 1 14.5 4.7v6.6L8 15 1.5 11.3V4.7z" fill="currentColor"/><path d="M8 1v14M1.5 4.7 8 8.5l6.5-3.8" stroke="var(--card)" stroke-width="1" fill="none"/></svg>',
+    mcsim: '<svg viewBox="0 0 16 16" aria-label="MCSim"><rect x="3" y="3" width="10" height="10" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="6" y="6" width="4" height="4" fill="currentColor"/><path d="M5 1v2M8 1v2M11 1v2M5 13v2M8 13v2M11 13v2M1 5h2M1 8h2M1 11h2M13 5h2M13 8h2M13 11h2" stroke="currentColor" stroke-width="1.2"/></svg>',
+    rust: '<svg viewBox="0 0 16 16" aria-label="rl-minecraft-ai"><circle cx="8" cy="8" r="5.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-dasharray="2 1.4"/><circle cx="8" cy="8" r="2" fill="currentColor"/></svg>',
+    bot: '<svg viewBox="0 0 16 16" aria-label="bot"><rect x="2.5" y="4" width="11" height="9" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="6" cy="8.5" r="1.2" fill="currentColor"/><circle cx="10" cy="8.5" r="1.2" fill="currentColor"/><path d="M8 1.5V4" stroke="currentColor" stroke-width="1.6"/></svg>',
+    real: '<svg viewBox="0 0 16 16" aria-label="real server"><rect x="2" y="2" width="12" height="12" rx="1" fill="#5d9b3a"/><rect x="2" y="2" width="12" height="4" fill="#7cc04b"/><rect x="2" y="6" width="12" height="8" fill="#8a5a35"/></svg>'
+  };
+  const VIEWS = {
+    fighters: [
+      { title: "UHC Win Rate", sq: "#8b5cf6", sub: "Mean win rate over 8 scripted opponents in our simulator, 3 golden apples, from the earliest to the newest versions &middot; Higher is better", max: 100, fmt: v => v.toFixed(1),
+        bars: [
+          ["G93-X4 + research wall", 91.8, "ours", "ours", "the best so far: archer 95.2, lava pourer 90.4, tower archers 81.6 and 80.0, regular fighters 94 to 100"],
+          ["UHC-G93-X4", 90.6, "ours", "ours", "run 93 at 4M steps, trained on the hazard opponents, 5 of 8 at the 90% bar"],
+          ["UHC-G91-X2", 86.0, "alt", "ours", "the bot in the /supertest gauntlet, 4 of 8 at the bar, archer 64.8"],
+          ["UHC-G81-X6 (mid)", 83.4, "alt", "ours", "run 81 at 6M steps, archer 46.4 with 43% timeouts"],
+          ["h94 at 4M (newest)", 82.8, "alt", "ours", "trained on with 3 apples and the wall, got worse on the lava pourer (55.2) and the archer (69.6), not used"],
+          ["UHC-G81-X1 (early)", 59.4, "other", "ours", "run 81 at 1M steps, never beats the archer (all 125 rounds time out)"]
+        ], keys: [["ours", "best"], ["alt", "mid and newest"], ["other", "early"]] },
+      { title: "Axe Bots", sq: "#14b8a6", sub: "Wins against SynthSarcasm, the public neural PvP bot, on the real server, 40 rounds each, axe kit &middot; Higher is better", max: 60, fmt: v => v.toFixed(1) + "%",
+        bars: [
+          ["AXE-V53 (best single bench)", 47.5, "ours", "ours", "19 won, 20 lost, 1 drawn of 40. One bench only, a lucky draw is possible"],
+          ["AXE-V22 (the reference)", 39.4, "ours", "ours", "63 won of 160 over 4 benches (18, 16, 15, 14 of 40), the version every other one is measured against"],
+          ["AXE-V49 (mid)", 37.5, "alt", "ours", "15 won, 23 lost, 2 drawn of 40"],
+          ["AXE-V29 (weak)", 27.5, "other", "ours", "11 won, 28 lost, 1 drawn of 40"],
+          ["AXE-V20 (worst)", 25.0, "other", "ours", "10 won, 28 lost, 2 drawn of 40"]
+        ], keys: [["ours", "best"], ["alt", "mid"], ["other", "weak"]] },
+      { title: "Archer", sq: "#f59e0b", sub: "Win rate against a bot that keeps its distance and shoots &middot; Higher is better", max: 100, fmt: v => v.toFixed(1),
+        bars: [
+          ["G93-X4 + wall, 3 apples", 95.2, "ours", "ours", "won 119, lost 0, timed out 6"],
+          ["G91-X2, 10 apples", 96.8, "alt", "ours", "won 121, lost 4"],
+          ["G93-X4, 10 apples", 94.4, "alt", "ours", "won 118, lost 1, timed out 6"],
+          ["G93-X4, 3 apples", 87.2, "ours", "ours", "won 109, lost 3, timed out 13"],
+          ["G91-X2, 3 apples", 64.8, "ours", "ours", "won 81, lost 29, timed out 14"]
+        ] },
+      { title: "Hazards", sq: "#ef4444", sub: "Win rate against players who pillar, shoot down and pour lava from above &middot; 3 apples &middot; Higher is better", max: 100, fmt: v => v.toFixed(1),
+        bars: [
+          ["G93-X4 vs lava pourer", 90.4, "ours", "ours", "won 113, lost 3, timed out 9"],
+          ["G91-X2 vs tower archer", 82.4, "other", "ours", "won 103, lost 3, timed out 19"],
+          ["G93-X4 vs tower archer", 80.0, "ours", "ours", "won 100, lost 1, timed out 24"],
+          ["G93-X4 vs far tower archer", 80.0, "ours", "ours", "won 100, lost 3, timed out 22"],
+          ["G91-X2 vs lava pourer", 79.2, "other", "ours", "won 99, lost 7, timed out 19"],
+          ["G91-X2 vs far tower archer", 76.0, "other", "ours", "won 95, lost 11, timed out 19"]
+        ], keys: [["ours", "UHC-G93-X4, trained on hazards"], ["other", "UHC-G91-X2, the live bot"]] },
+      { title: "Live Arena", sq: "#22c55e", sub: "Wins against the real mineflayer-pvp bot on the real PaperMC server, by bridge version &middot; Higher is better", max: 100, fmt: v => v.toFixed(0) + "%",
+        bars: [
+          ["Both fixes", 100, "ours", "real", "3 of 3, real hotbar, items in reach"],
+          ["Eat fix only", 100, "other", "real", "21 of 21, but axe and sword swapped, apples as crossbow, planks as bow"],
+          ["Before the fixes", 4.8, "other", "real", "1 of 21, eating raised the shield instead"]
+        ] },
+      { title: "Wall Cover Experiment", sq: "#0ea5e9", sub: "Win rate against the archer when the bot walls up to heal &middot; UHC-G93-X4, 3 apples &middot; Higher is better", max: 100, fmt: v => v.toFixed(1),
+        bars: [
+          ["Research wall", 95.2, "ours", "ours", "won 119, lost 0, timed out 6. A 1 wide, 2 high column from 8 or more blocks, never against someone 2+ blocks higher, built from 34 tutorial and guide sources"],
+          ["No wall", 87.2, "alt", "ours", "won 109, lost 3, timed out 13"],
+          ["1 wide from 5 blocks", 83.2, "other", "ours", "won 104, lost 8, timed out 13"],
+          ["2 wide from 5 blocks", 83.2, "other", "ours", "won 104, lost 10, timed out 11"],
+          ["3 wide from 5 blocks", 73.6, "other", "ours", "won 92, lost 27, timed out 6"]
+        ], keys: [["ours", "the wall good players use"], ["alt", "no wall"], ["other", "first attempts"]] }
+    ],
+    sims: [
+      { title: "Physics Fidelity", sq: "#8b5cf6", sub: "Average accuracy against the real Minecraft value over 21 measured situations (movement, knockback, damage, crits, shields, bow), 100% means every number matches &middot; Higher is better", max: 100, fmt: v => v.toFixed(1) + "%", fidelity: true },
+      { title: "Sprint Hit Knockback", sq: "#ef4444", sub: "How far a player flies in the 10 ticks after a sprint hit, blocks &middot; Closest to the real bar is best", unit: "blocks", key: "s_travel", fmt: v => v.toFixed(2) },
+      { title: "Normal Hit Knockback", sq: "#f97316", sub: "How far a player flies in the 10 ticks after a normal hit, blocks &middot; Closest to the real bar is best", unit: "blocks", key: "n_travel", fmt: v => v.toFixed(2) },
+      { title: "Hitter Speed After a Sprint Hit", sq: "#0ea5e9", sub: "How fast the attacker keeps moving right after landing a sprint hit, blocks a tick &middot; Closest to the real bar is best", unit: "blocks a tick", key: "a_after", fmt: v => v.toFixed(3) },
+      { title: "Second Hit With Sprint Held", sq: "#eab308", sub: "Knockback of the next hit when the sprint key stays held, blocks a tick (the real server gives a plain hit) &middot; Closest to the real bar is best", unit: "blocks a tick", key: "second_kb", fmt: v => v.toFixed(2) },
+      { title: "Crit Timing", sq: "#22c55e", sub: "Damage of a swing on the very first falling tick, health (the real server gives no crit yet) &middot; Closest to the real bar is best", unit: "health", key: "dmg_crit", fmt: v => v.toFixed(1) },
+      { title: "Sprint Jump Distance", sq: "#a855f7", sub: "Distance covered in 2 s of sprint jumping, blocks &middot; Closest to the real bar is best", unit: "blocks", key: "sprint_jump_40", fmt: v => v.toFixed(2) },
+      { title: "Jump Height", sq: "#14b8a6", sub: "Highest point of a sprint jump, blocks &middot; Closest to the real bar is best", unit: "blocks", key: "apex", fmt: v => v.toFixed(3) },
+      { title: "Shield Raise Delay", sq: "#64748b", sub: "Ticks from pressing use until the shield blocks a hit &middot; Closest to the real bar is best", unit: "ticks", key: "shield_raise", fmt: v => v.toFixed(1) },
+      { title: "Axe Shield Disable", sq: "#78716c", sub: "How long an axe hit keeps a shield down, ticks &middot; Closest to the real bar is best", unit: "ticks", key: "shield_disable", fmt: v => v.toFixed(0) },
+      { title: "Bow Launch Speed", sq: "#db2777", sub: "Arrow speed leaving a fully drawn bow, blocks a tick &middot; Closest to the real bar is best", unit: "blocks a tick", key: "bow", fmt: v => v.toFixed(3) },
+      { title: "Simulation Speed", sq: "#eab308", sub: "Arena ticks per second, log scale, not like for like (see the note under each bar) &middot; Higher is better", log: true, max: 1e8, fmt: v => v >= 1e6 ? (v / 1e6).toFixed(1) + "M" : v >= 1e3 ? Math.round(v / 1e3) + "k" : String(v),
+        bars: [
+          ["MCSim", 69960000, "orange", "mcsim", "262,144 arenas on the RTX 4050 GPU"],
+          ["rl-minecraft-ai", 744000, "other", "rust", "16,384 arenas, CPU"],
+          ["Our UHC sim", 500000, "ours", "ours", "4,096 arenas, physics step only, CPU"],
+          ["Our axe PvP sim", 22751, "ours", "ours", "1,024 arenas, inputs included, CPU"],
+          ["Real Minecraft", 20, "real", "real", "a real server runs 20 ticks a second"]
+        ] }
+    ]
+  };
+  // what each simulator models, from its own code and docs
+  const SIMCARDS = [
+    { name: "Our UHC sim", ours: true, icon: "ours", about: "The full UHC fight in a block world. Both players, every item in the kit, and the world they change during the fight.",
+      feats: ["Movement, sprint and jump", "Knockback and sprint hits", "Crits", "Sword", "Axe and shield disable", "Shield", "Bow and arrows", "Crossbow", "Armour and Protection", "Golden apples", "Lava, flowing and burning", "Water, flowing", "Fire", "Cobwebs", "Block placing", "Block breaking with tools", "Falling sand and gravel", "Fall damage", "Terrain: hills, forest, rivers, caves, pools", "Ender pearls", "Fishing rod", "Buckets: pour and scoop"],
+      runs: "Python and NumPy with a C block world, CPU" },
+    { name: "Our axe PvP sim", ours: true, icon: "ours", about: "The 1v1 axe and shield duel, built for the axe technique: shield timing, axe disables, crits and spacing.",
+      feats: ["Movement, sprint and jump", "Knockback and sprint hits", "Crits", "Axe and shield disable", "Sword", "Shield", "Bow and arrows", "Crossbow", "Armour tiers", "Random kits", "Weapons to pick up", "Arena pillars and slabs"],
+      runs: "Python and NumPy, CPU" },
+    { name: "MCSim", ours: false, icon: "mcsim", about: "A public 1v1 PvP simulator that runs thousands of arenas at once on the graphics card.",
+      feats: ["Movement, sprint and jump", "Knockback and sprint hits", "Crits", "Sword", "Axe and shield disable", "Shield", "Bow and arrows", "Armour and Protection", "Flat arena with walls"],
+      runs: "CUDA, GPU" },
+    { name: "rl-minecraft-ai", ours: false, icon: "rust", about: "A public Rust simulator with its own PPO training, described by its author as vanilla shaped, not exact.",
+      feats: ["Movement, sprint and jump", "Knockback", "Sword", "Axe", "Shield", "Bow", "UHC kit", "Blocks", "Fluids"],
+      runs: "Rust, CPU" }
+  ];
+  // measured values (tools/physics-bench/results), real = PaperMC 1.21.11 with mineflayer clients
+  const SIMS = [
+    ["Real Minecraft", "real", "real", "the true value, PaperMC 1.21.11 server"],
+    ["Our UHC sim (live bot client)", "ours", "ours", "our UHC simulator with the mineflayer client model"],
+    ["Our UHC sim (training default)", "ours", "ours", "our UHC simulator with the vanilla client model training uses"],
+    ["MCSim", "orange", "mcsim", "NotFabii/MCSim, CUDA"],
+    ["rl-minecraft-ai", "other", "rust", "therohero/rl-minecraft-ai, Rust"]
+  ];
+  const VALUES = {
+    walk_40: [8.3748, 8.3748, 8.3748, 8.3748, 8.5457], sprint_40: [10.8872, 10.8872, 10.8872, 10.8872, 11.1094],
+    sprint_jump_40: [12.7708, 12.7708, 12.7708, 12.7708, 15.3144], apex: [1.2522, 1.2522, 1.2522, 1.2522, 0.8322],
+    stop: [0.3326, 0.3326, 0.3326, 0.3326, 0.3444], n_kb: [0.4, 0.4, 0.4, 0.4, 0.4], n_travel: [1.8193, 1.6855, 1.7882, 1.7882, 2.6452],
+    s_kb: [0.7, 0.7, 0.7, 0.7, 0.9], s_travel: [2.9737, 2.9497, 3.1294, 3.1294, 6.1058], a_after: [0.2806, 0.2806, 0.2193, 0.0919, 0.1938],
+    second_kb: [0.4, 0.4, 0.4, 0.7111, 0.9], dmg_full: [7, 7, 7, 7, 7], dmg_half: [2.9142, 2.9142, 2.9142, 2.9142, 2.9142],
+    dmg_quarter: [1.8391, 1.839, 1.839, 1.8391, 1.8391], dmg_armor: [1.89, 1.89, 1.89, 1.89, 1.89], dmg_prot: [0.6804, 0.6804, 0.6804, 0.6804, 0.6804],
+    dmg_axe: [9, 9, 9, 9, 9], dmg_crit: [7, 7, 7, 10.5, 10.5], shield_raise: [4.6, 5, 5, 4, 4], shield_disable: [100, 100, 100, 105, 104],
+    bow: [3.0219, 2.9538, 2.9538, 3.0, 3.0]
+  };
+  function accuracy(i) {
+    const parts = Object.values(VALUES).map(v => Math.max(0, 1 - Math.abs(v[i] - v[0]) / Math.abs(v[0])));
+    return 100 * parts.reduce((a, b) => a + b, 0) / parts.length;
+  }
+  function within(i) { return Object.values(VALUES).filter(v => Math.abs(v[i] - v[0]) <= 0.01 * Math.abs(v[0])).length; }
+  VIEWS.sims.forEach(c => {
+    if (c.fidelity) {
+      c.bars = SIMS.slice(1).map(([n, st, ic], k) => [n, accuracy(k + 1), st, ic, `${within(k + 1)} of 21 measures within 1% of the real value`])
+        .sort((a, b) => b[1] - a[1]);
+      c.min = 70;
+    } else if (c.key) {
+      const v = VALUES[c.key];
+      c.ref = v[0];
+      c.max = Math.max(...v) * 1.18;
+      c.bars = SIMS.map(([n, st, ic, about], k) => {
+        const off = k === 0 ? "" : (Math.abs(v[k] - v[0]) <= 0.01 * Math.abs(v[0]) ? "matches the real value" : `off by ${(100 * Math.abs(v[k] - v[0]) / Math.abs(v[0])).toFixed(1)}%`);
+        return [n, v[k], st, ic, k === 0 ? about : off];
+      });
+    }
+  });
+  const STYLE_VAR = { ours: "var(--ours)", alt: "var(--alt)", other: "var(--other)", orange: "var(--orange)", real: "var(--real)" };
+  const cards = document.getElementById("cards");
+  function height(card, v) {
+    if (card.log) return v <= 1 ? 2 : 100 * Math.log10(v) / Math.log10(card.max);
+    if (card.min !== undefined) return Math.max(100 * (v - card.min) / (card.max - card.min), 0);
+    return Math.max(100 * v / card.max, 0);
+  }
+  function render(view) {
+    let html = "";
+    if (view === "sims") {
+      html += `<div class="intro"><h2 class="lead">We built our own Minecraft simulator to train our neural networks</h2><p class="note" data-edit="sims-intro">Real Minecraft runs at 20 ticks a second, far too slow to train a neural network on millions of fights. So we wrote our own simulator of Minecraft PvP with the same movement, knockback, damage, shields, bows, lava, water, cobwebs and terrain, running about 500,000 ticks a second on a CPU. Below it is measured against the real game and against other public simulators.</p></div>`;
+      html += `<div class="carousel" id="car"><button class="nav prev" type="button" aria-label="Previous simulator">&#8249;</button><div class="viewport"><div class="track">${SIMCARDS.map(c => `<div class="slide"><div class="simcard ${c.ours ? "is-ours" : ""}"><div class="simhead">${ICON[c.icon]}<b>${c.name}</b>${c.ours ? '<span class="tag">ours</span>' : ""}</div><p>${c.about}</p><div class="feats">${c.feats.map(f => `<span>${f}</span>`).join("")}</div><div class="runs">${c.runs}</div></div></div>`).join("")}</div></div><button class="nav next" type="button" aria-label="Next simulator">&#8250;</button><div class="dots">${SIMCARDS.map((c, i) => `<button type="button" aria-label="${c.name}" data-i="${i}"></button>`).join("")}</div></div>`;
+      html += `<div class="legendbar"><span><i style="background:var(--ours)"></i>Ours</span><span><i style="background:var(--real)"></i>Real Minecraft, the true value (dashed line)</span><span><i style="background:var(--orange)"></i>MCSim</span><span><i style="background:var(--other)"></i>rl-minecraft-ai</span></div>`;
+    }
+    VIEWS[view].forEach((c, ci) => {
+      html += `<div class="card"><h2><i style="background:${c.sq}"></i>${c.title}</h2><p class="sub" data-edit="${view}-${ci}-sub">${c.sub}</p><div class="chart"><div class="plot">`;
+      c.bars.forEach(([lbl, v, st, ic, tip]) => {
+        const h = height(c, v);
+        const tiny = h < 16 ? " tiny" : "";
+        html += `<div class="col"><div class="b ${st}${tiny}" tabindex="0" style="height:${Math.max(h, 1.5).toFixed(2)}%" data-tip="${lbl}: ${c.fmt(v)}${tip ? ". " + tip : ""}"><span>${c.fmt(v)}</span></div></div>`;
+      });
+      if (c.ref !== undefined) html += `<div class="refline" style="bottom:${height(c, c.ref).toFixed(2)}%"><em>real ${c.fmt(c.ref)}</em></div>`;
+      html += `</div><div class="names">`;
+      c.bars.forEach(([lbl, , , ic]) => { html += `<div class="name">${ICON[ic]}<div class="lbl">${lbl}</div></div>`; });
+      html += `</div></div>`;
+      if (c.keys) {
+        html += `<div class="foot"><div class="keys">${c.keys.map(([st, t]) => `<span><i style="background:${STYLE_VAR[st]}"></i>${t}</span>`).join("")}</div></div>`;
+      }
+      html += `</div>`;
+    });
+    cards.innerHTML = html;
+    bindTips(cards);
+    bindEdits(cards);
+    if (view === "sims") carousel(); else clearInterval(carTimer);
+  }
+  // one simulator card at a time, our UHC sim first, arrows and dots, sliding right every 6 s until someone hovers it
+  let carTimer = null;
+  function carousel() {
+    const car = document.getElementById("car");
+    if (!car) return;
+    const track = car.querySelector(".track"), dots = [...car.querySelectorAll(".dots button")];
+    const n = dots.length;
+    let i = 0, paused = false;
+    const go = k => {
+      i = (k + n) % n;
+      track.style.transform = `translateX(-${i * 100}%)`;
+      dots.forEach((d, j) => d.setAttribute("aria-current", j === i ? "true" : "false"));
+    };
+    car.querySelector(".prev").addEventListener("click", () => go(i - 1));
+    car.querySelector(".next").addEventListener("click", () => go(i + 1));
+    dots.forEach(d => d.addEventListener("click", () => go(+d.dataset.i)));
+    car.addEventListener("mouseenter", () => { paused = true; });
+    car.addEventListener("mouseleave", () => { paused = false; });
+    car.addEventListener("focusin", () => { paused = true; });
+    car.addEventListener("focusout", () => { paused = false; });
+    go(0);
+    clearInterval(carTimer);
+    carTimer = setInterval(() => { if (!paused && !document.hidden) go(i + 1); }, 6000);
+  }
+  const tip = document.getElementById("tip");
+  function place(e) {
+    tip.style.left = Math.min(e.clientX + 12, window.innerWidth - tip.offsetWidth - 8) + "px";
+    tip.style.top = Math.min(e.clientY + 12, window.innerHeight - tip.offsetHeight - 8) + "px";
+  }
+  function bindTips(root) {
+    root.querySelectorAll("[data-tip]").forEach(el => {
+      el.addEventListener("mouseenter", e => { tip.textContent = el.dataset.tip; tip.hidden = false; place(e); });
+      el.addEventListener("mousemove", place);
+      el.addEventListener("mouseleave", () => { tip.hidden = true; });
+      el.addEventListener("focus", () => { const r = el.getBoundingClientRect(); tip.textContent = el.dataset.tip; tip.hidden = false; place({ clientX: r.left, clientY: r.top - 40 }); });
+      el.addEventListener("blur", () => { tip.hidden = true; });
+    });
+  }
+  const vF = document.getElementById("vF"), vS = document.getElementById("vS");
+  vF.addEventListener("click", () => { vF.setAttribute("aria-pressed", "true"); vS.setAttribute("aria-pressed", "false"); render("fighters"); });
+  vS.addEventListener("click", () => { vS.setAttribute("aria-pressed", "true"); vF.setAttribute("aria-pressed", "false"); render("sims"); });
+
+  // editable text: type anywhere, bold, highlight, underline, saved in this browser, copy the edits out
+  const KEY = "arena-bench-edits-v2";
+  let saved = {};
+  try { saved = JSON.parse(localStorage.getItem(KEY) || "{}"); } catch (e) { saved = {}; }
+  const original = {};
+  function bindEdits(root) {
+    root.querySelectorAll("[data-edit]").forEach(el => {
+      const id = el.dataset.edit;
+      if (!(id in original)) original[id] = el.innerHTML;
+      if (saved[id]) el.innerHTML = saved[id];
+      el.setAttribute("contenteditable", "true");
+      el.addEventListener("input", () => { saved[id] = el.innerHTML; try { localStorage.setItem(KEY, JSON.stringify(saved)); } catch (e) {} });
+    });
+  }
+  bindEdits(document);
+  render("fighters");
+  const fmt = document.getElementById("fmt");
+  const blockOf = sel => { const n = sel.anchorNode && (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement); return n && n.closest("[data-edit]"); };
+  document.addEventListener("selectionchange", () => {
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed || !sel.rangeCount || !blockOf(sel)) { fmt.hidden = true; return; }
+    const r = sel.getRangeAt(0).getBoundingClientRect();
+    fmt.hidden = false;
+    fmt.style.left = Math.max(8, Math.min(r.left, window.innerWidth - fmt.offsetWidth - 8)) + "px";
+    fmt.style.top = Math.max(8, r.top - fmt.offsetHeight - 8) + "px";
+  });
+  fmt.addEventListener("mousedown", e => e.preventDefault());
+  fmt.addEventListener("click", e => {
+    const b = e.target.closest("button"); if (!b) return;
+    const sel = window.getSelection(); if (!sel.rangeCount) return;
+    const block = blockOf(sel);
+    const cmd = b.dataset.cmd;
+    if (cmd === "bold" || cmd === "underline") document.execCommand(cmd);
+    else if (cmd === "mark") { const range = sel.getRangeAt(0); const m = document.createElement("mark"); try { m.appendChild(range.extractContents()); range.insertNode(m); } catch (err) {} }
+    else { document.execCommand("removeFormat"); if (block) block.querySelectorAll("mark").forEach(m => { if (sel.containsNode(m, true)) m.replaceWith(...m.childNodes); }); }
+    if (block) block.dispatchEvent(new Event("input"));
+  });
+  const dlg = document.getElementById("edits"), txt = document.getElementById("editsText");
+  document.getElementById("copyEdits").addEventListener("click", () => {
+    const lines = [];
+    Object.keys(saved).forEach(id => { if (saved[id] !== original[id]) lines.push(`[${id}]\n${saved[id]}\n`); });
+    txt.value = lines.length ? lines.join("\n") : "No edits yet. Click any subtitle or note to edit it.";
+    dlg.hidden = false; txt.focus(); txt.select();
+  });
+  document.getElementById("editsCopy").addEventListener("click", () => { txt.select(); try { navigator.clipboard.writeText(txt.value); } catch (e) {} try { document.execCommand("copy"); } catch (e) {} });
+  document.getElementById("editsClose").addEventListener("click", () => { dlg.hidden = true; });
+})();
+</script>

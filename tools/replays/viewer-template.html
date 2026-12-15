@@ -1,0 +1,488 @@
+<title>Arena Replay</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+/* Layout: one full-height arena stage, a fighter card at each top corner, the transport and timeline docked under it, notes below. */
+/* Single deliberate theme: a night arena under floodlight, so colors are set explicitly for either host background. */
+:root {
+  color-scheme: dark;
+  --ground: #0e1116;
+  --panel: #171b22;
+  --line: #2a313c;
+  --ink: #e8ecf2;
+  --muted: #8b95a5;
+  --bot: #ff5a4e;
+  --player: #4ea8ff;
+  --lava: #ff8a1f;
+  --water: #3d7bff;
+  --gold: #f2c14e;
+  --display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --body: "Inter", "Segoe UI", system-ui, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
+}
+html, body { height: 100%; }
+body { margin: 0; background: var(--ground); color: var(--ink); font-family: var(--body); font-size: 14px; }
+.wrap { padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 14px 24px; display: flex; flex-direction: column; gap: 12px; max-width: 1400px; margin: 0 auto; }
+header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px 16px; }
+h1 { font-family: var(--display); font-weight: 700; font-size: 22px; margin: 0; letter-spacing: 0.01em; text-wrap: balance; }
+h1 .vs { color: var(--muted); font-weight: 500; }
+.sub { color: var(--muted); font-size: 13px; }
+.stage { position: relative; height: min(68vh, 640px); min-height: 340px; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: #090b0f; }
+#gl { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.card { position: absolute; top: 10px; width: min(240px, 42%); background: rgba(14, 17, 22, 0.82); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; display: flex; flex-direction: column; gap: 5px; backdrop-filter: blur(4px); }
+.card.left { left: 10px; } .card.right { right: 10px; }
+.card .who { font-family: var(--display); font-weight: 700; font-size: 14px; display: flex; justify-content: space-between; gap: 8px; }
+.card .who small { font-family: var(--mono); font-weight: 400; color: var(--muted); font-size: 11px; }
+.bar { height: 8px; background: #262c36; border-radius: 4px; overflow: hidden; }
+.bar > i { display: block; height: 100%; width: 100%; border-radius: 4px; transition: width 80ms linear; }
+.card.left .bar > i { background: var(--bot); } .card.right .bar > i { background: var(--player); }
+.kv { display: flex; justify-content: space-between; gap: 8px; font-family: var(--mono); font-size: 11px; color: var(--muted); }
+.kv b { color: var(--ink); font-weight: 600; }
+.tag { position: absolute; transform: translate(-50%, -100%); font-family: var(--mono); font-size: 11px; padding: 1px 6px; border-radius: 4px; pointer-events: none; white-space: nowrap; }
+.tag.bot { background: var(--bot); color: #1a0705; } .tag.player { background: var(--player); color: #04101f; }
+.result { position: absolute; left: 50%; top: 40%; transform: translate(-50%, -50%); font-family: var(--display); font-weight: 700; font-size: 26px; padding: 10px 18px; border-radius: 8px; background: rgba(9, 11, 15, 0.85); border: 1px solid var(--line); }
+.transport { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
+button, select, .file { font: 500 13px var(--body); color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; cursor: pointer; }
+button:hover, select:hover, .file:hover { border-color: #3d4655; }
+button:focus-visible, select:focus-visible, input:focus-visible, .file:focus-within { outline: 2px solid var(--gold); outline-offset: 1px; }
+button.on { border-color: var(--gold); color: var(--gold); }
+.time { font-family: var(--mono); font-variant-numeric: tabular-nums; font-size: 13px; min-width: 112px; }
+.timeline { position: relative; display: flex; flex-direction: column; gap: 2px; }
+#scrub { width: 100%; accent-color: var(--gold); margin: 0; }
+#marks { width: 100%; height: 22px; display: block; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--muted); }
+.legend span::before { content: ""; display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; background: var(--c); }
+.file input { display: none; }
+.notes { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+.notes h2 { font-family: var(--display); font-size: 15px; margin: 0; }
+.fmt { display: flex; flex-wrap: wrap; gap: 6px; }
+.fmt button { padding: 3px 9px; font-size: 12px; }
+#notes { min-height: 70px; line-height: 1.55; max-width: 75ch; outline: none; }
+#notes:focus { box-shadow: inset 0 -1px 0 var(--gold); }
+#notes mark { background: rgba(242, 193, 78, 0.35); color: var(--ink); }
+.find { font-size: 13px; line-height: 1.55; max-width: 75ch; color: var(--ink); }
+.find p { margin: 0 0 6px; }
+@media (max-width: 520px) { .card { width: calc(50% - 16px); } .stage { height: 58vh; } }
+@media (prefers-reduced-motion: reduce) { .bar > i { transition: none; } }
+</style>
+
+<div class="wrap">
+  <header>
+    <h1 id="title">Replay</h1>
+    <div class="sub" id="subtitle"></div>
+  </header>
+
+  <div class="stage" id="stage">
+    <canvas id="gl"></canvas>
+    <div class="card left" id="cardBot">
+      <div class="who"><span id="nameBot">Bot</span><small id="hpBotTxt">20.0</small></div>
+      <div class="bar"><i id="hpBot"></i></div>
+      <div class="kv"><span>holding</span><b id="heldBot">-</b></div>
+      <div class="kv"><span>off hand</span><b id="offBot">-</b></div>
+      <div class="kv"><span>aim off target</span><b id="aimBot">-</b></div>
+    </div>
+    <div class="card right" id="cardPlayer">
+      <div class="who"><span id="namePlayer">Player</span><small id="hpPlayerTxt">20.0</small></div>
+      <div class="bar"><i id="hpPlayer"></i></div>
+      <div class="kv"><span>holding</span><b id="heldPlayer">-</b></div>
+      <div class="kv"><span>off hand</span><b id="offPlayer">-</b></div>
+      <div class="kv"><span>height over bot</span><b id="rise">-</b></div>
+    </div>
+    <div class="tag bot" id="tagBot" hidden>bot</div>
+    <div class="tag player" id="tagPlayer" hidden>player</div>
+    <div class="result" id="result" hidden></div>
+  </div>
+
+  <div class="transport">
+    <button id="play" type="button">Play</button>
+    <span class="time" id="clock">0:00.0 / 0:00</span>
+    <select id="speed" aria-label="Playback speed">
+      <option value="0.25">0.25x</option><option value="0.5">0.5x</option><option value="1" selected>1x</option><option value="2">2x</option><option value="4">4x</option>
+    </select>
+    <select id="round" aria-label="Round"></select>
+    <button id="camOrbit" type="button" class="on">Free camera</button>
+    <button id="camFollow" type="button">Follow bot</button>
+    <button id="camTop" type="button">Overhead</button>
+    <button id="walls" type="button" class="on">Barriers</button>
+    <label class="file">Open recording<input id="open" type="file" accept=".jsonl,.json,.txt"></label>
+  </div>
+
+  <div class="timeline">
+    <input id="scrub" type="range" min="0" max="0" value="0" step="1" aria-label="Fight time">
+    <canvas id="marks"></canvas>
+    <div class="legend">
+      <span style="--c: var(--bot)">bot hit</span>
+      <span style="--c: var(--player)">player hit</span>
+      <span style="--c: var(--lava)">lava</span>
+      <span style="--c: var(--water)">water</span>
+      <span style="--c: #9aa4b2">block placed or broken</span>
+    </div>
+  </div>
+
+  <div class="notes">
+    <h2>What this round shows</h2>
+    <div class="find" id="find"></div>
+  </div>
+
+  <div class="notes">
+    <h2>Your notes</h2>
+    <div class="fmt">
+      <button type="button" data-cmd="bold">Bold</button>
+      <button type="button" data-cmd="hilite">Highlight</button>
+      <button type="button" data-cmd="underline">Underline</button>
+      <button type="button" data-cmd="clear">Clear</button>
+      <button type="button" id="copyNotes">Copy my edits</button>
+    </div>
+    <div id="notes" contenteditable="true" spellcheck="true">Click here and type what you notice in the replay.</div>
+  </div>
+</div>
+
+<script type="text/plain" id="replayData">/*__REPLAY_JSONL__*/</script>
+<script type="text/plain" id="findData">/*__FINDINGS__*/</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script>
+(function () {
+  "use strict";
+  const TPS = 20;
+  const $ = id => document.getElementById(id);
+
+  // ---------- parse a recording (bridge/fight_recorder.js format, one JSON object a line) ----------
+  function parse(text) {
+    const out = { meta: {}, rounds: [] };
+    let cur = null;
+    for (const line of text.split(/\r?\n/)) {
+      if (!line.trim()) continue;
+      let r;
+      try { r = JSON.parse(line); } catch (e) { continue; }
+      if (r.type === "meta") { out.meta = r; continue; }
+      if (r.type === "round") { cur = { n: r.n, blocks: r.blocks || [], frames: [], events: [], end: null }; out.rounds.push(cur); continue; }
+      if (!cur) continue;
+      if (r.type === "end") { cur.end = r; continue; }
+      if (r.type === "block" || r.type === "swing" || r.type === "hurt") { cur.events.push(r); continue; }
+      if (r.bot) cur.frames.push(r);
+    }
+    out.rounds = out.rounds.filter(r => r.frames.length > 1);
+    return out;
+  }
+
+  // ---------- three.js scene ----------
+  const canvas = $("gl");
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x090b0f);
+  scene.fog = new THREE.Fog(0x090b0f, 40, 110);
+  const camera = new THREE.PerspectiveCamera(55, 1, 0.1, 400);
+  const controls = new THREE.OrbitControls(camera, canvas);
+  controls.enableDamping = true;
+  scene.add(new THREE.HemisphereLight(0xcfd8e6, 0x1a1d24, 0.75));
+  const sun = new THREE.DirectionalLight(0xffffff, 0.75);
+  sun.position.set(30, 60, 20);
+  scene.add(sun);
+
+  const cube = new THREE.BoxGeometry(1, 1, 1);
+  const COLORS = {
+    stone: 0x7d8189, cobblestone: 0x6b6f76, grass_block: 0x5d8a3c, dirt: 0x7a5636, oak_planks: 0xb08a52,
+    barrier: 0x8fb4ff, water: 0x3d7bff, lava: 0xff8a1f, cobweb: 0xe6e9ef, fire: 0xffb020, bedrock: 0x3a3c40,
+    glass: 0xbfe3ff, smooth_stone: 0x8e9299, stone_bricks: 0x7f838a, quartz_block: 0xe8e3d9, red_concrete: 0x8e2020
+  };
+  function matFor(name) {
+    const color = COLORS[name] ?? 0x9aa0a8;
+    if (name === "barrier") return new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.06, depthWrite: false });
+    if (name === "water") return new THREE.MeshLambertMaterial({ color, transparent: true, opacity: 0.55, depthWrite: false });
+    if (name === "lava") return new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.9 });
+    if (name === "cobweb") return new THREE.MeshLambertMaterial({ color, transparent: true, opacity: 0.45, depthWrite: false });
+    return new THREE.MeshLambertMaterial({ color });
+  }
+  let blockMeshes = [];
+  let showBarriers = true;
+  function drawBlocks(map) {
+    for (const m of blockMeshes) { scene.remove(m); m.dispose && m.dispose(); }
+    blockMeshes = [];
+    const byName = new Map();
+    for (const [key, name] of map) {
+      if (name === "barrier" && !showBarriers) continue;
+      if (!byName.has(name)) byName.set(name, []);
+      byName.get(name).push(key);
+    }
+    const m4 = new THREE.Matrix4();
+    for (const [name, keys] of byName) {
+      const mesh = new THREE.InstancedMesh(cube, matFor(name), keys.length);
+      keys.forEach((key, i) => {
+        const [x, y, z] = key.split(",").map(Number);
+        m4.makeTranslation(x + 0.5, y + 0.5, z + 0.5);
+        mesh.setMatrixAt(i, m4);
+      });
+      mesh.instanceMatrix.needsUpdate = true;
+      if (name === "barrier" || name === "water" || name === "cobweb") mesh.renderOrder = 2;
+      scene.add(mesh);
+      blockMeshes.push(mesh);
+    }
+  }
+
+  function fighter(color) {
+    const g = new THREE.Group();
+    const mat = new THREE.MeshLambertMaterial({ color });
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.6, 1.35, 0.35), mat);
+    body.position.y = 0.68;
+    const head = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 0.5), mat);
+    head.position.y = 1.6;
+    const nose = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.12, 0.2), new THREE.MeshBasicMaterial({ color: 0xffffff }));
+    head.add(nose);
+    nose.position.set(0, 0, -0.3);
+    g.add(body, head);
+    const lookGeom = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 0, -1)]);
+    const look = new THREE.Line(lookGeom, new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.9 }));
+    scene.add(g, look);
+    return { g, head, look };
+  }
+  const botFig = fighter(0xff5a4e);
+  const playerFig = fighter(0x4ea8ff);
+  const arrowGroup = new THREE.Group();
+  scene.add(arrowGroup);
+  const arrowGeom = new THREE.SphereGeometry(0.12, 8, 6);
+  const arrowMat = new THREE.MeshBasicMaterial({ color: 0xf2c14e });
+
+  // mineflayer angles: yaw 0 faces -z and grows toward -x, pitch is positive looking up
+  function lookDir(yaw, pitch) {
+    return new THREE.Vector3(-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch));
+  }
+  function place(fig, pose) {
+    if (!pose) { fig.g.visible = false; fig.look.visible = false; return; }
+    const [x, y, z, yaw, pitch] = pose;
+    fig.g.visible = true; fig.look.visible = true;
+    fig.g.position.set(x, y, z);
+    fig.g.rotation.y = yaw;
+    fig.head.rotation.x = pitch;
+    const eye = new THREE.Vector3(x, y + 1.62, z);
+    const tip = eye.clone().add(lookDir(yaw, pitch).multiplyScalar(5));
+    fig.look.geometry.setFromPoints([eye, tip]);
+  }
+
+  // ---------- state ----------
+  let data = null, round = null, frameIdx = 0, playing = false, speed = 1, acc = 0, camMode = "orbit";
+  let appliedEvents = -1, blockMap = null;
+
+  function rebuildBlocks(t) {
+    blockMap = new Map();
+    for (const [x, y, z, name] of round.blocks) blockMap.set(x + "," + y + "," + z, name);
+    let n = 0;
+    for (const e of round.events) {
+      if (e.t > t) break;
+      n++;
+      if (e.type !== "block") continue;
+      const key = e.x + "," + e.y + "," + e.z;
+      if (e.name === "air" || e.name === "cave_air" || e.name === "void_air") blockMap.delete(key); else blockMap.set(key, e.name);
+    }
+    appliedEvents = n;
+    drawBlocks(blockMap);
+  }
+  function eventsUpTo(t) { let n = 0; for (const e of round.events) { if (e.t > t) break; n++; } return n; }
+
+  function fmtTime(ticks) {
+    const s = ticks / TPS;
+    return Math.floor(s / 60) + ":" + (s % 60).toFixed(1).padStart(4, "0");
+  }
+  function pretty(item) { return item ? item.replace(/_/g, " ") : "empty hand"; }
+
+  function aimError(b, p) {
+    if (!b || !p) return null;
+    const dx = p[0] - b[0], dy = p[1] - b[1], dz = p[2] - b[2];
+    const want = lookDir(b[3], b[4]);
+    const to = new THREE.Vector3(dx, dy, dz).normalize();
+    return Math.round(THREE.MathUtils.radToDeg(Math.acos(Math.max(-1, Math.min(1, want.dot(to))))));
+  }
+
+  function show(i) {
+    frameIdx = Math.max(0, Math.min(round.frames.length - 1, i));
+    const f = round.frames[frameIdx];
+    const n = eventsUpTo(f.t);
+    if (n !== appliedEvents) rebuildBlocks(f.t);
+    place(botFig, f.bot);
+    place(playerFig, f.player);
+    arrowGroup.clear();
+    for (const a of f.arrows || []) { const s = new THREE.Mesh(arrowGeom, arrowMat); s.position.set(a[1], a[2], a[3]); arrowGroup.add(s); }
+    const b = f.bot, p = f.player;
+    $("hpBot").style.width = (Math.max(0, b[5]) / 20 * 100) + "%";
+    $("hpBotTxt").textContent = b[5].toFixed(1) + " hp";
+    $("heldBot").textContent = pretty(b[6]) + (b[8] ? " (in use)" : "");
+    $("offBot").textContent = pretty(b[7]);
+    if (p) {
+      $("hpPlayer").style.width = (Math.max(0, p[5]) / 20 * 100) + "%";
+      $("hpPlayerTxt").textContent = p[5].toFixed(1) + " hp";
+      $("heldPlayer").textContent = pretty(p[6]) + (p[8] ? " (in use)" : "");
+      $("offPlayer").textContent = pretty(p[7]);
+      $("rise").textContent = (p[1] - b[1]).toFixed(1) + " blocks";
+      const err = aimError(b, p);
+      $("aimBot").textContent = err === null ? "-" : err + " degrees";
+    }
+    $("scrub").value = frameIdx;
+    const last = round.frames[round.frames.length - 1].t;
+    $("clock").textContent = fmtTime(f.t) + " / " + fmtTime(last);
+    const res = $("result");
+    if (frameIdx === round.frames.length - 1 && round.end) {
+      const o = round.end.outcome;
+      res.textContent = o === "lost" ? "Player wins the round" : o === "won" ? "Bot wins the round" : "Draw";
+      res.hidden = false;
+    } else res.hidden = true;
+  }
+
+  function drawMarks() {
+    const c = $("marks");
+    const w = c.clientWidth, h = c.clientHeight, dpr = window.devicePixelRatio || 1;
+    c.width = w * dpr; c.height = h * dpr;
+    const g = c.getContext("2d");
+    g.scale(dpr, dpr);
+    g.clearRect(0, 0, w, h);
+    const last = Math.max(1, round.frames[round.frames.length - 1].t);
+    const css = getComputedStyle(document.documentElement);
+    const col = { bot: css.getPropertyValue("--bot"), player: css.getPropertyValue("--player"), lava: css.getPropertyValue("--lava"), water: css.getPropertyValue("--water"), block: "#9aa4b2" };
+    for (const e of round.events) {
+      const x = 7 + (w - 14) * e.t / last;
+      let color = null, y0 = 0, y1 = h;
+      if (e.type === "hurt") { color = e.who === "bot" ? col.bot : col.player; y0 = 0; y1 = h * 0.55; }
+      else if (e.type === "block") {
+        if (/lava/.test(e.name)) color = col.lava; else if (/water/.test(e.name)) color = col.water; else color = col.block;
+        y0 = h * 0.6; y1 = h;
+      } else continue;
+      g.strokeStyle = color; g.lineWidth = 1.5; g.beginPath(); g.moveTo(x, y0); g.lineTo(x, y1); g.stroke();
+    }
+  }
+
+  function frameCam(first) {
+    const f = round.frames[frameIdx];
+    const b = f.bot, p = f.player || f.bot;
+    const mid = new THREE.Vector3((b[0] + p[0]) / 2, (b[1] + p[1]) / 2 + 1, (b[2] + p[2]) / 2);
+    if (camMode === "follow") {
+      const back = lookDir(b[3], 0).multiplyScalar(-6);
+      camera.position.set(b[0] + back.x, b[1] + 4.5, b[2] + back.z);
+      controls.target.set(p[0], p[1] + 1.2, p[2]);
+    } else if (camMode === "top") {
+      camera.position.set(mid.x + 0.01, mid.y + 38, mid.z + 0.01);
+      controls.target.copy(mid);
+    } else if (first) {
+      camera.position.set(mid.x + 18, mid.y + 16, mid.z + 22);
+      controls.target.copy(mid);
+    }
+  }
+
+  function loadRound(k) {
+    round = data.rounds[k];
+    appliedEvents = -1;
+    $("scrub").max = round.frames.length - 1;
+    show(0);
+    frameCam(true);
+    drawMarks();
+  }
+
+  function load(text, label) {
+    data = parse(text);
+    if (!data.rounds.length) { $("subtitle").textContent = "That file has no recorded rounds."; return; }
+    const m = data.meta;
+    $("title").innerHTML = "";
+    const a = document.createElement("span"); a.textContent = m.botName || m.bot || "bot";
+    const vs = document.createElement("span"); vs.className = "vs"; vs.textContent = " vs ";
+    const b = document.createElement("span"); b.textContent = m.opponent || "player";
+    $("title").append(a, vs, b);
+    $("nameBot").textContent = m.botName || m.bot || "bot";
+    $("namePlayer").textContent = m.opponent || "player";
+    $("tagBot").textContent = m.botName || m.bot || "bot";
+    $("tagPlayer").textContent = m.opponent || "player";
+    const when = m.started ? new Date(m.started).toLocaleString() : "";
+    $("subtitle").textContent = [label, when, (m.model || "").split("/").slice(-2).join("/")].filter(Boolean).join("  ·  ");
+    const sel = $("round"); sel.innerHTML = "";
+    data.rounds.forEach((r, k) => { const o = document.createElement("option"); o.value = k; o.textContent = "Round " + r.n + (r.end ? " (" + ({ lost: "player won", won: "bot won", drawn: "draw" }[r.end.outcome] || r.end.outcome) + ")" : ""); sel.append(o); });
+    loadRound(0);
+  }
+
+  // ---------- UI ----------
+  $("play").addEventListener("click", () => { playing = !playing; if (playing && frameIdx >= round.frames.length - 1) show(0); $("play").textContent = playing ? "Pause" : "Play"; });
+  $("speed").addEventListener("change", e => { speed = Number(e.target.value); });
+  $("scrub").addEventListener("input", e => { show(Number(e.target.value)); });
+  $("round").addEventListener("change", e => { loadRound(Number(e.target.value)); });
+  function setCam(mode) { camMode = mode; for (const [id, m] of [["camOrbit", "orbit"], ["camFollow", "follow"], ["camTop", "top"]]) $(id).classList.toggle("on", m === mode); frameCam(true); }
+  $("camOrbit").addEventListener("click", () => setCam("orbit"));
+  $("camFollow").addEventListener("click", () => setCam("follow"));
+  $("camTop").addEventListener("click", () => setCam("top"));
+  $("walls").addEventListener("click", () => { showBarriers = !showBarriers; $("walls").classList.toggle("on", showBarriers); drawBlocks(blockMap); });
+  $("open").addEventListener("change", e => { const f = e.target.files[0]; if (!f) return; f.text().then(t => load(t, f.name)); });
+  window.addEventListener("keydown", e => {
+    if (e.target.isContentEditable || e.target.tagName === "SELECT" || e.target.tagName === "INPUT") return;
+    if (e.code === "Space") { e.preventDefault(); $("play").click(); }
+    if (e.code === "ArrowRight") show(frameIdx + TPS);
+    if (e.code === "ArrowLeft") show(frameIdx - TPS);
+  });
+
+  function resize() {
+    const r = $("stage").getBoundingClientRect();
+    renderer.setSize(r.width, r.height, false);
+    camera.aspect = r.width / Math.max(1, r.height);
+    camera.updateProjectionMatrix();
+    if (round) drawMarks();
+  }
+  window.addEventListener("resize", resize);
+
+  function tag(el, fig) {
+    if (!fig.g.visible) { el.hidden = true; return; }
+    const v = fig.g.position.clone(); v.y += 2.3;
+    v.project(camera);
+    if (v.z > 1) { el.hidden = true; return; }
+    const r = $("stage").getBoundingClientRect();
+    el.hidden = false;
+    el.style.left = ((v.x + 1) / 2 * r.width) + "px";
+    el.style.top = ((1 - v.y) / 2 * r.height) + "px";
+  }
+
+  let lastTime = performance.now();
+  function loop(now) {
+    const dt = Math.min(0.1, (now - lastTime) / 1000); lastTime = now;
+    if (playing && round) {
+      acc += dt * TPS * speed;
+      let steps = Math.floor(acc);
+      if (steps > 0) {
+        acc -= steps;
+        const target = round.frames[frameIdx].t + steps;
+        let i = frameIdx;
+        while (i < round.frames.length - 1 && round.frames[i + 1].t <= target) i++;
+        show(i);
+        if (i >= round.frames.length - 1) { playing = false; $("play").textContent = "Play"; }
+      }
+      if (camMode !== "orbit") frameCam(false);
+    }
+    controls.update();
+    renderer.render(scene, camera);
+    tag($("tagBot"), botFig); tag($("tagPlayer"), playerFig);
+    requestAnimationFrame(loop);
+  }
+
+  // ---------- notes, editable and kept in this browser ----------
+  const KEY = "arena-replay-notes";
+  const notes = $("notes");
+  try { const saved = localStorage.getItem(KEY); if (saved) notes.innerHTML = saved; } catch (e) {}
+  notes.addEventListener("input", () => { try { localStorage.setItem(KEY, notes.innerHTML); } catch (e) {} });
+  document.querySelectorAll(".fmt [data-cmd]").forEach(btn => btn.addEventListener("mousedown", ev => {
+    ev.preventDefault();
+    const cmd = btn.dataset.cmd;
+    if (cmd === "bold" || cmd === "underline") document.execCommand(cmd);
+    else if (cmd === "hilite") { const s = window.getSelection(); if (s.rangeCount && !s.isCollapsed) { const r = s.getRangeAt(0); const mk = document.createElement("mark"); try { r.surroundContents(mk); } catch (e) { document.execCommand("hiliteColor", false, "rgba(242,193,78,0.35)"); } } }
+    else if (cmd === "clear") document.execCommand("removeFormat");
+    try { localStorage.setItem(KEY, notes.innerHTML); } catch (e) {}
+  }));
+  $("copyNotes").addEventListener("click", () => {
+    const text = notes.innerText;
+    const done = () => { $("copyNotes").textContent = "Copied"; setTimeout(() => { $("copyNotes").textContent = "Copy my edits"; }, 1500); };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, () => { $("copyNotes").textContent = "Select the notes and copy"; });
+  });
+
+  // ---------- boot ----------
+  const findText = $("findData").textContent.trim();
+  if (findText && !findText.startsWith("/*")) $("find").innerHTML = findText; else $("find").closest(".notes").hidden = true;
+  resize();
+  const embedded = $("replayData").textContent.trim();
+  if (embedded && !embedded.startsWith("/*")) load(embedded, "recorded on the bench server");
+  else $("subtitle").textContent = "Open a recording from the replays folder to watch it.";
+  requestAnimationFrame(loop);
+})();
+</script>

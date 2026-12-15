@@ -1,0 +1,6 @@
+# Clones of the public simulators, their builds and caches
+ext/
+cache/
+# Per contestant results are written again by the adapters, only the scores are kept
+results/*.json
+!results/scores.json

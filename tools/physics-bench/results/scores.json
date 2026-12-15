@@ -1,0 +1,360 @@
+{
+ "ref": {
+  "kb_still": {
+   "kb_h": 0.4000000000000001,
+   "kb_y": 0.3608,
+   "travel": 1.8193333333333335
+  },
+  "kb_sprint": {
+   "kb_h": 0.6999999999999998,
+   "kb_y": 0.4000000000000001,
+   "travel": 2.9736666666666665,
+   "a_after": 0.2806,
+   "a_before": 0.2805,
+   "dist": 2.6893
+  },
+  "kb_second": {
+   "kb_h": 0.4000000000000001,
+   "kb_y": 0.3608,
+   "a_after": 0.2806,
+   "tick": 26.0,
+   "dist": 2.4606999999999997
+  },
+  "dmg_full": 7,
+  "dmg_half": 2.9142,
+  "dmg_quarter": 1.8391,
+  "dmg_armor": 1.89,
+  "dmg_prot": 0.6804,
+  "dmg_axe": 9,
+  "crit_by_lag": {
+   "1": 7,
+   "2": 10.5,
+   "3": 10.5,
+   "4": 10.5
+  },
+  "shield_raise": 4.6,
+  "shield_raise_runs": [
+   4,
+   5,
+   4,
+   5,
+   5
+  ],
+  "shield_disable": 100.0,
+  "bow_speed0": 3.0219
+ },
+ "table": {
+  "mcsim": {
+   "gaps": {
+    "walk position (blocks)": 2.300000000006047e-05,
+    "sprint position (blocks)": 2.4350000000109005e-05,
+    "sprint_jump position (blocks)": 2.432500000018323e-05,
+    "sprint_jump height (blocks)": 1.3575000000012188e-05,
+    "stopping distance (blocks)": 3.000000000419334e-06,
+    "normal hit kb horizontal (blocks/tick)": 5.551115123125783e-17,
+    "normal hit kb vertical (blocks/tick)": 0.0,
+    "normal hit travel 10 ticks (blocks)": 0.031109333333333433,
+    "sprint hit kb horizontal (blocks/tick)": 1.1102230246251565e-16,
+    "sprint hit kb vertical (blocks/tick)": 5.551115123125783e-17,
+    "sprint hit travel 10 ticks (blocks)": 0.1557263333333334,
+    "attacker speed after sprint hit (blocks/tick)": 0.188689,
+    "2nd hit, sprint held: kb horizontal (blocks/tick)": 0.31109199999999987,
+    "damage sword full charge (health)": 0.0,
+    "damage sword half charge (health)": 4.599999999976845e-05,
+    "damage sword quarter charge (health)": 4.999999999988347e-05,
+    "damage sword vs diamond armour (health)": 1.5000000000098268e-05,
+    "damage sword vs diamond Prot IV (health)": 2.0000000000020002e-05,
+    "damage axe full charge (health)": 0.0,
+    "damage crit, first falling tick (health)": 3.5,
+    "shield raise delay (ticks)": 0.5999999999999996,
+    "axe shield disable length (ticks)": 5.0,
+    "bow launch speed (blocks/tick)": 0.02190000000000003,
+    "arrow path over 30 ticks (blocks)": 2.826835793614966
+   },
+   "speed": {
+    "arena_ticks_per_s": 69960000,
+    "batch": 262144,
+    "hardware": "GPU NVIDIA GeForce RTX 4050 Laptop GPU, 610.88, 20 SMs, 6 GB, CUDA 13.5 build for sm_89, FP32, WSL2",
+    "source": "MCSim's own mcsim_benchmark (full step + 76-float obs + telemetry, scripted W+sprint+strafe+jump actions with a sword swing every 13 steps), see ext/MCSim-build/benchmark.txt",
+    "physics_only_ticks_per_s_same_batch": 359370000,
+    "batch1_arena_ticks_per_s_gpu_api": 41151,
+    "batch1_arena_ticks_per_s_host_api": 2209,
+    "batch65536_arena_ticks_per_s_python_loop_gpu_api": 65986734,
+    "batch1_gpu_api_all_runs": [
+     76118,
+     64824,
+     41151
+    ],
+    "batch1_host_api_all_runs": [
+     2516,
+     2562,
+     2209
+    ]
+   },
+   "unsupported": []
+  },
+  "rl-minecraft-ai": {
+   "gaps": {
+    "walk position (blocks)": 0.08516655000000004,
+    "sprint position (blocks)": 0.11071657499999998,
+    "sprint_jump position (blocks)": 1.4159571,
+    "sprint_jump height (blocks)": 0.53609445,
+    "stopping distance (blocks)": 0.011765999999999721,
+    "normal hit kb horizontal (blocks/tick)": 5.551115123125783e-17,
+    "normal hit kb vertical (blocks/tick)": 0.03920000000000001,
+    "normal hit travel 10 ticks (blocks)": 0.8259046666666665,
+    "sprint hit kb horizontal (blocks/tick)": 0.20000000000000018,
+    "sprint hit kb vertical (blocks/tick)": 0.09999999999999992,
+    "sprint hit travel 10 ticks (blocks)": 3.1321733333333333,
+    "attacker speed after sprint hit (blocks/tick)": 0.08681300000000003,
+    "2nd hit, sprint held: kb horizontal (blocks/tick)": 0.500033,
+    "damage sword full charge (health)": 0.0,
+    "damage sword half charge (health)": 4.599999999976845e-05,
+    "damage sword quarter charge (health)": 4.999999999988347e-05,
+    "damage sword vs diamond armour (health)": 1.5000000000098268e-05,
+    "damage sword vs diamond Prot IV (health)": 2.0000000000020002e-05,
+    "damage axe full charge (health)": 0.0,
+    "damage crit, first falling tick (health)": 3.5,
+    "shield raise delay (ticks)": 0.5999999999999996,
+    "axe shield disable length (ticks)": 4.0,
+    "bow launch speed (blocks/tick)": 0.02190000000000003,
+    "arrow path over 30 ticks (blocks)": 2.36302402855749
+   },
+   "speed": {
+    "arena_ticks_per_s": 744238.3,
+    "batch": 16384,
+    "hardware": "Intel Core i5-13500H (12 cores, 16 threads), CPU only, WSL2 Ubuntu, rayon pool of 16 threads. The PC was shared with 7 running training jobs (load average 15.54/14.04/11.71 before and 16.31/14.58/12.09 after), so these are lower bounds and noisy.",
+    "method": "In process: the harness builds N Arena objects from the sim's own code (default config, sword kit, random terrain, ping on) and calls Arena::step on all of them each tick, with rayon par_iter_mut from 8 arenas up exactly like server.rs, observations included. Scripted actions: forward + sprint, weaving yaw and strafe, jump every 20 ticks, swing every 13. Each batch ran twice for 3 s after 50 warm-up ticks, best run kept.",
+    "batch1_arena_ticks_per_s": 283776.3,
+    "batch_note": "Best batch is inside the tested range [1, 16, 64, 256, 1024, 4096, 8192, 16384, 32768].",
+    "harness_sweep": [
+     {
+      "arena_ticks_per_s": 283776.3,
+      "arenas": 1,
+      "parallel": false,
+      "rayon_threads": 16,
+      "seconds": 3.000052848,
+      "steps": 851344,
+      "all_runs_arena_ticks_per_s": [
+       276660.0,
+       283776.3
+      ]
+     },
+     {
+      "arena_ticks_per_s": 47179.3,
+      "arenas": 16,
+      "parallel": true,
+      "rayon_threads": 16,
+      "seconds": 3.011492201,
+      "steps": 8880,
+      "all_runs_arena_ticks_per_s": [
+       40904.6,
+       47179.3
+      ]
+     },
+     {
+      "arena_ticks_per_s": 104222.3,
+      "arenas": 64,
+      "parallel": true,
+      "rayon_threads": 16,
+      "seconds": 3.006497018,
+      "steps": 4896,
+      "all_runs_arena_ticks_per_s": [
+       82550.2,
+       104222.3
+      ]
+     },
+     {
+      "arena_ticks_per_s": 208329.5,
+      "arenas": 256,
+      "parallel": true,
+      "rayon_threads": 16,
+      "seconds": 3.008157983,
+      "steps": 2448,
+      "all_runs_arena_ticks_per_s": [
+       208329.5,
+       179485.0
+      ]
+     },
+     {
+      "arena_ticks_per_s": 345402.6,
+      "arenas": 1024,
+      "parallel": true,
+      "rayon_threads": 16,
+      "seconds": 3.035808077,
+      "steps": 1024,
+      "all_runs_arena_ticks_per_s": [
+       320948.1,
+       345402.6
+      ]
+     },
+     {
+      "arena_ticks_per_s": 529548.9,
+      "arenas": 4096,
+      "parallel": true,
+      "rayon_threads": 16,
+      "seconds": 3.093953956,
+      "steps": 400,
+      "all_runs_arena_ticks_per_s": [
+       528328.7,
+       529548.9
+      ]
+     },
+     {
+      "arena_ticks_per_s": 646243.7,
+      "arenas": 8192,
+      "parallel": true,
+      "rayon_threads": 16,
+      "seconds": 3.042319925,
+      "steps": 240,
+      "all_runs_arena_ticks_per_s": [
+       617232.3,
+       646243.7
+      ]
+     },
+     {
+      "arena_ticks_per_s": 744238.3,
+      "arenas": 16384,
+      "parallel": true,
+      "rayon_threads": 16,
+      "seconds": 3.170081303,
+      "steps": 144,
+      "all_runs_arena_ticks_per_s": [
+       744238.3,
+       701962.7
+      ]
+     },
+     {
+      "arena_ticks_per_s": 698869.0,
+      "arenas": 32768,
+      "parallel": true,
+      "rayon_threads": 16,
+      "seconds": 3.750975002,
+      "steps": 80,
+      "all_runs_arena_ticks_per_s": [
+       698869.0,
+       697977.2
+      ]
+     }
+    ],
+    "udp_server": {
+     "method": "End to end through the real mc_pvp_sim binary on UDP 127.0.0.1:47123, one server per batch size, driven by a plain Python client (no numpy) sending one MSG_ACTION of 10 floats per player and reading the whole MSG_STATE reply each step, 3 s per batch.",
+     "best_arena_ticks_per_s": 70778.1,
+     "best_batch": 1024,
+     "batch1_arena_ticks_per_s": 5372.9,
+     "sweep": [
+      {
+       "arenas": 1,
+       "steps": 16120,
+       "seconds": 3.0,
+       "arena_ticks_per_s": 5372.9,
+       "env_steps_per_s": 5372.9,
+       "retransmits": 0,
+       "obs_floats_per_slot": 250
+      },
+      {
+       "arenas": 64,
+       "steps": 1384,
+       "seconds": 3.006,
+       "arena_ticks_per_s": 29465.1,
+       "env_steps_per_s": 460.4,
+       "retransmits": 0,
+       "obs_floats_per_slot": 250
+      },
+      {
+       "arenas": 256,
+       "steps": 632,
+       "seconds": 3.021,
+       "arena_ticks_per_s": 53556.9,
+       "env_steps_per_s": 209.2,
+       "retransmits": 0,
+       "obs_floats_per_slot": 250
+      },
+      {
+       "arenas": 1024,
+       "steps": 208,
+       "seconds": 3.009,
+       "arena_ticks_per_s": 70778.1,
+       "env_steps_per_s": 69.1,
+       "retransmits": 0,
+       "obs_floats_per_slot": 250
+      }
+     ]
+    }
+   },
+   "unsupported": []
+  },
+  "uhc-sim-mineflayer": {
+   "gaps": {
+    "walk position (blocks)": 2.4999999999997245e-06,
+    "sprint position (blocks)": 0.0,
+    "sprint_jump position (blocks)": 0.0,
+    "sprint_jump height (blocks)": 0.0,
+    "stopping distance (blocks)": 0.0,
+    "normal hit kb horizontal (blocks/tick)": 5.551115123125783e-17,
+    "normal hit kb vertical (blocks/tick)": 0.0,
+    "normal hit travel 10 ticks (blocks)": 0.13383333333333347,
+    "sprint hit kb horizontal (blocks/tick)": 1.1102230246251565e-16,
+    "sprint hit kb vertical (blocks/tick)": 5.551115123125783e-17,
+    "sprint hit travel 10 ticks (blocks)": 0.02396666666666647,
+    "attacker speed after sprint hit (blocks/tick)": 0.0,
+    "2nd hit, sprint held: kb horizontal (blocks/tick)": 5.551115123125783e-17,
+    "damage sword full charge (health)": 0.0,
+    "damage sword half charge (health)": 0.0,
+    "damage sword quarter charge (health)": 9.999999999998899e-05,
+    "damage sword vs diamond armour (health)": 0.0,
+    "damage sword vs diamond Prot IV (health)": 0.0,
+    "damage axe full charge (health)": 0.0,
+    "damage crit, first falling tick (health)": 0.0,
+    "damage crit, later in the fall (health)": 0.0,
+    "shield raise delay (ticks)": 0.40000000000000036,
+    "axe shield disable length (ticks)": 0.0,
+    "bow launch speed (blocks/tick)": 0.06809999999999983,
+    "arrow path over 30 ticks (blocks)": 0.27934694695038775
+   },
+   "speed": {
+    "arena_ticks_per_s": 493497,
+    "batch": 4096,
+    "batch1_arena_ticks_per_s": 2167,
+    "hardware": "1 CPU process (numpy), WSL, while 7 training jobs share the CPU"
+   },
+   "unsupported": []
+  },
+  "uhc-sim": {
+   "gaps": {
+    "walk position (blocks)": 2.4999999999997245e-06,
+    "sprint position (blocks)": 0.0,
+    "sprint_jump position (blocks)": 0.0,
+    "sprint_jump height (blocks)": 0.0,
+    "stopping distance (blocks)": 0.0,
+    "normal hit kb horizontal (blocks/tick)": 5.551115123125783e-17,
+    "normal hit kb vertical (blocks/tick)": 0.0,
+    "normal hit travel 10 ticks (blocks)": 0.031133333333333457,
+    "sprint hit kb horizontal (blocks/tick)": 1.1102230246251565e-16,
+    "sprint hit kb vertical (blocks/tick)": 5.551115123125783e-17,
+    "sprint hit travel 10 ticks (blocks)": 0.1557333333333335,
+    "attacker speed after sprint hit (blocks/tick)": 0.06130000000000002,
+    "2nd hit, sprint held: kb horizontal (blocks/tick)": 5.551115123125783e-17,
+    "damage sword full charge (health)": 0.0,
+    "damage sword half charge (health)": 0.0,
+    "damage sword quarter charge (health)": 9.999999999998899e-05,
+    "damage sword vs diamond armour (health)": 0.0,
+    "damage sword vs diamond Prot IV (health)": 0.0,
+    "damage axe full charge (health)": 0.0,
+    "damage crit, first falling tick (health)": 0.0,
+    "damage crit, later in the fall (health)": 0.0,
+    "shield raise delay (ticks)": 0.40000000000000036,
+    "axe shield disable length (ticks)": 0.0,
+    "bow launch speed (blocks/tick)": 0.06809999999999983,
+    "arrow path over 30 ticks (blocks)": 0.27934694695038775
+   },
+   "speed": {
+    "arena_ticks_per_s": 469676,
+    "batch": 4096,
+    "batch1_arena_ticks_per_s": 1212,
+    "hardware": "1 CPU process (numpy), WSL, while 7 training jobs share the CPU"
+   },
+   "unsupported": []
+  }
+ }
+}
