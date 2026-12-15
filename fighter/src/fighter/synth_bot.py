@@ -506,8 +506,10 @@ class SynthPlayer:
 
 def synth(sim, seat, rng, facts=None, rows=None):
     """SynthSarcasm's trained network, sampling its actions as it does in its own client."""
-    if sim.world is not None:
-        raise ValueError("the synth opponent plays the flat arena profile only")
+    if sim.world is not None and not getattr(sim.world.base, "flat", False):
+        # a UHC fight plays it on uhc.flat_world() (against synth the ground is flat), which
+        # is solid below Y 0 and air above, the floor this adapter already assumes
+        raise ValueError("the synth opponent plays the flat arena profile or uhc.flat_world() only")
     picked = np.arange(sim.n) if rows is None else np.asarray(rows)
     players = _players.setdefault(sim, {})
     if seat not in players:

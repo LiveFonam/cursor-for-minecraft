@@ -658,6 +658,16 @@ class Fighter {
     this.ticksSinceWhiff++
     this.ticksSinceMyBlock++
     this.ticksSinceAttack++
+    if (this.knockProbe && --this.knockProbe.ticks <= 0) {
+      const e = this.enemy.entity()
+      if (e) {
+        const dx = e.position.x - this.knockProbe.x
+        const dz = e.position.z - this.knockProbe.z
+        const moved = Math.sqrt(dx * dx + dz * dz)
+        ;(this.knockProbe.sprint ? this.events.knockSprint : this.events.knockWalk).push(moved)
+      }
+      this.knockProbe = null
+    }
     if (this.hurtTimer > 0) this.hurtTimer--
     if (this.shieldCooldown > 0) this.shieldCooldown--
     this.shieldTicks = this.shieldUp ? this.shieldTicks + 1 : 0
@@ -1515,6 +1525,13 @@ class Fighter {
       this.ticksSinceAttack = 0
       // The server ends its sprint flag at a sprint hit, and a running client slows on every charged hit that lands
       if (!blocked) {
+        if (charged) {
+          this.events.chargedHits++
+          if (this.sprintFlag) this.events.sprintHits++
+          // Where they are now, so the tick handler can see how far the hit threw them.
+          const at = e.position
+          this.knockProbe = { x: at.x, z: at.z, sprint: !!this.sprintFlag, ticks: 5 }
+        }
         if (charged) this.sprintFlag = false
         if (running) {
           bot.entity.velocity.x *= ATTACKER_SLOWDOWN
@@ -1623,7 +1640,17 @@ class Fighter {
 }
 
 function freshEvents () {
-  return { swings: 0, attacks: 0, blocked: 0, meleeDamaged: 0, shots: 0, shotsSeen: 0, arrowHits: 0, damageTaken: 0, myShieldBroken: 0 }
+  // chargedHits and sprintHits answer the one question the simulator cannot: does the sprint reset
+  // actually happen out here, at 10 decisions a second over a real connection. knockSprint and knockWalk
+  // collect how far the other body travelled in the 5 ticks after a landed hit, split by whether our own
+  // sprint flag was up, because a sprint hit carries BASE_KNOCKBACK plus SPRINT_KNOCKBACK_BONUS and a
+  // walking one does not. If the two distances come out the same, the server is not granting the bonus
+  // whatever our keys say, and every simulator number that leans on knockback is worth less than it looks.
+  return {
+    swings: 0, attacks: 0, blocked: 0, meleeDamaged: 0, shots: 0, shotsSeen: 0, arrowHits: 0,
+    damageTaken: 0, myShieldBroken: 0,
+    chargedHits: 0, sprintHits: 0, knockSprint: [], knockWalk: []
+  }
 }
 
 module.exports = {

@@ -84,19 +84,19 @@ FARM_LOOPS: dict[str, FarmLoop] = {
 }
 
 
-def _farm_env(n: int, seed: int) -> UhcVecEnv:
+def _farm_env(n: int, seed: int, uhc_reward=None) -> UhcVecEnv:
     pool = OpponentPool(n, seed=seed + 1, max_ticks=FARM_TICKS)
     pool.set_mix({"idle": 1.0})
     rules = UhcKitRules(full_rate=1.0, empty_rate=0.0, gear_drop=0.0, armor_drop=0.0)
     rounds = RoundRules(no_damage_ticks=10 * FARM_TICKS, limit_ticks=FARM_TICKS, overtime_ticks=FARM_TICKS)
     return UhcVecEnv(
         n, pool, flat_base(), rules, uhc_sim_config(), max_ticks=FARM_TICKS,
-        round_rules=rounds, seed=seed, opponent_eats=False,
+        round_rules=rounds, seed=seed, opponent_eats=False, uhc_reward=uhc_reward,
     )
 
 
-def _run_loop(loop: FarmLoop, steps: int, seed: int, n: int, active: bool) -> float:
-    env = _farm_env(n, seed)
+def _run_loop(loop: FarmLoop, steps: int, seed: int, n: int, active: bool, uhc_reward=None) -> float:
+    env = _farm_env(n, seed, uhc_reward)
     try:
         env.reset()
         total = 0.0
@@ -123,13 +123,18 @@ def _run_loop(loop: FarmLoop, steps: int, seed: int, n: int, active: bool) -> fl
         env.close()
 
 
-def farm_report(steps: int = 400, seed: int = 11, n: int = 8) -> dict[str, dict[str, float]]:
-    """Return reward per step of each farming loop and of holding its pose."""
+def farm_report(steps: int = 400, seed: int = 11, n: int = 8,
+                uhc_reward=None) -> dict[str, dict[str, float]]:
+    """Return reward per step of each farming loop and of holding its pose.
+
+    `uhc_reward` is the reward to check. A new reward term is exactly where a farming loop
+    appears, so the contact terms have to be run through this and not only the default.
+    """
     out = {}
     for name, loop in FARM_LOOPS.items():
         out[name] = {
-            "loop": _run_loop(loop, steps, seed, n, True),
-            "idle": _run_loop(loop, steps, seed, n, False),
+            "loop": _run_loop(loop, steps, seed, n, True, uhc_reward),
+            "idle": _run_loop(loop, steps, seed, n, False, uhc_reward),
         }
     return out
 

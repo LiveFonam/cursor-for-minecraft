@@ -213,7 +213,7 @@ def test_install_rejects_a_network_that_does_not_fit_and_keeps_the_old_set():
     wrong = LoadedExpert(BLOCKER, 1, NumpyPolicy.random(seed=1, obs_dim=OBS_DIM + 7))
     with pytest.raises(ExpertRejected):
         experts.install({SHOOTER: expert(SHOOTER, 1, 2), BLOCKER: wrong})
-    assert experts.versions() == {E.MOB: None, SHOOTER: 1, BLOCKER: None}
+    assert experts.versions() == {E.MOB: None, SHOOTER: 1, BLOCKER: None, E.SWORD: None}
     with pytest.raises(ExpertRejected):
         experts.install({"healer": expert(SHOOTER, 1)})
 

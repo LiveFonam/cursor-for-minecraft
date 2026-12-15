@@ -20,6 +20,11 @@ FLOOR_Y = 64
 WORLD_SIZE = 64
 WORLD_BAND = (48, 128)
 PASS_RATE = 0.90
+# What being in position may pay, in total, across every positional term of a drill. A hit pays
+# 1.0, so position can never be worth more than a third of a single hit and standing still can
+# never beat swinging. Shaping that outbids the goal gets farmed instead of followed, which this
+# project has now paid for 3 times in one day.
+POSITION_SHARE = 0.3
 IDLE_LIMIT = 0.10
 WIN_BONUS = 2.0
 SETTLED_DEGREES = 2.0
@@ -82,7 +87,8 @@ class UhcDrill(UhcVecEnv):
     pain = UhcRewardConfig.environment_damage
     press = 0.0
 
-    def __init__(self, n_envs: int, seed: int = 0, base: BaseWorld | None = None):
+    def __init__(self, n_envs: int, seed: int = 0, base: BaseWorld | None = None,
+                 scripts: bool = False):
         pool = OpponentPool(n_envs, seed=seed + 1, max_ticks=self.limit)
         pool.set_mix({"idle": 1.0})
         rules = UhcKitRules(forced=self.needs, gear_drop=0.0, armor_drop=0.0, full_rate=0.0)
@@ -95,7 +101,7 @@ class UhcDrill(UhcVecEnv):
         super().__init__(
             n_envs, pool, base if base is not None else flat_base(), rules, config,
             reward=RewardConfig(shaping=0.0), uhc_reward=UhcRewardConfig(item_press=self.press, environment_damage=self.pain),
-            max_ticks=self.limit, seed=seed, opponent_eats=False,
+            max_ticks=self.limit, seed=seed, opponent_eats=False, scripts=scripts,
         )
 
     def _put(self, env: int, seat: int, x: float, y: float, z: float, ground: bool = True) -> None:
@@ -397,9 +403,10 @@ class RodPull(UhcDrill):
     locked_heads = STAND_STILL
     press = UhcRewardConfig.item_press
 
-    def __init__(self, n_envs: int, seed: int = 0, base: BaseWorld | None = None):
+    def __init__(self, n_envs: int, seed: int = 0, base: BaseWorld | None = None,
+                 scripts: bool = False):
         self._was_hooked = np.zeros(n_envs, dtype=bool)
-        super().__init__(n_envs, seed, base)
+        super().__init__(n_envs, seed, base, scripts)
 
     def setup(self, idx):
         sim = self.sim
@@ -495,7 +502,199 @@ class BlockPillar(UhcDrill):
         return self._join(base, codes)
 
 
+
+class MeleeContact(UhcDrill):
+    """Close the ground and land charged hits, which is the one thing it cannot do.
+
+    Why this drill exists. At 55 million decisions the network swings on 38.6 percent of its
+    decisions with a mean charge of 0.882, where 0.848 is the gate, and lands 0 melee hits in
+    4,000 decisions against an opponent that stands still. Of its swings, 64.9 percent are thrown
+    out of reach and another 32.0 percent inside reach with the view pointed away, leaving 3.3
+    percent with the ray on the body. Every point of damage it deals comes from lava, webs and
+    fire. A reward term for closing and aiming has shown nothing across 2 chunks of 5 million
+    decisions, so this trains the skill on its own instead of hoping a shaped fight finds it.
+
+    The scenario strips everything else away. No items at all, so a hazard cannot stand in for a
+    hit. The opening is the axe arena's 4 to 10 blocks rather than a UHC round's 24 to 28, so the
+    approach is a few seconds and not a march. Nobody can die, so the only thing that ends a round
+    is landing the hits. Success is 3 charged hits, which is a combo rather than a lucky swipe.
+    """
+
+    needs = ()
+    limit = 160
+    press = UhcRewardConfig.item_press
+    hits_wanted = 3
+
+    def __init__(self, n_envs: int, seed: int = 0, base: BaseWorld | None = None,
+                 scripts: bool = False):
+        self.landed = np.zeros(n_envs)
+        super().__init__(n_envs, seed, base, scripts)
+        # An empty kit, so the only way to earn anything here is with the weapon in hand.
+        self.rules = UhcKitRules(drop_rate=1.0, full_rate=0.0, empty_rate=1.0,
+                                 gear_drop=0.0, armor_drop=0.0)
+
+    def setup(self, idx):
+        sim = self.sim
+        for env in idx.tolist():
+            # Stand the other player a short walk away, in a random direction, as the axe arena
+            # does, and give it the axe so a trade is a real trade.
+            angle = float(self.drill_rng.uniform(0.0, 2.0 * np.pi))
+            gap = float(self.drill_rng.uniform(4.0, 10.0))
+            x = sim.pos[env, 0, 0] + gap * np.cos(angle)
+            z = sim.pos[env, 0, 2] + gap * np.sin(angle)
+            self._put(env, 1, x, sim.pos[env, 0, 1], z)
+            sim.weapon[env, 0] = C.AXE
+            sim.weapon[env, 1] = C.AXE
+        self.landed[idx] = 0.0
+        sim.items.count[idx] = 0
+
+    def _after_step(self) -> None:
+        super()._after_step()
+        # Nobody dies, so a round only ends on the hits. The charge gate is the same one the
+        # combat code uses, so a weak swipe does not count toward the goal.
+        self.landed += self.sim.events["hits"][:, 0] - self.sim.events["weak_swings"][:, 0].clip(
+            max=self.sim.events["hits"][:, 0]
+        )
+        self.sim.hp[:] = C.MAX_HEALTH
+
+    def progress(self):
+        """Rises with the ground closed, then the aim, then the hits landed.
+
+        The weights are the lesson from the first 2 million decisions. Closing paid 0.5 and aim
+        paid 0.25 as a flag that is either on or off, so the network banked the easy half and
+        stopped: it reaches melee range on 49.1 percent of its decisions, more often than this
+        drill's own reference controller manages, and then swings on 1.1 percent of them with 7.3
+        percent of those swings pointed at the body. So closing is solved and aiming is not.
+        Aim is now a continuous term, the cosine of the angle error, which gives a gradient from
+        33 degrees out to 0 where a flag gave none, and it outweighs closing.
+        """
+        sim = self.sim
+        delta = sim.pos[:, 1] - sim.pos[:, 0]
+        gap = np.hypot(delta[:, 0], delta[:, 2])
+        closed = 1.0 - np.clip(gap - C.ATTACK_REACH, 0.0, 10.0) / 10.0
+        eye = sim.pos[:, 0] + np.array([0.0, C.EYE_HEIGHT, 0.0])
+        chest = sim.pos[:, 1] + np.array([0.0, C.PLAYER_HEIGHT / 2.0, 0.0])
+        want_yaw, want_pitch = view_angles(chest - eye)
+        yaw_error = np.radians(wrap_degrees(want_yaw - sim.yaw[:, 0]))
+        pitch_error = np.radians(want_pitch - sim.pitch[:, 0])
+        aim = np.cos(yaw_error) * np.cos(pitch_error)
+        on_body = sim.aim_hits()[:, 0].astype(float)
+        # Every positional term together is worth less than a single hit, on purpose. The version
+        # before this paid 0.3 for closing, 0.8 for the aim cosine and 0.4 for the ray being on
+        # the body, which is 1.5 for standing in the right place against 1.0 for all 3 hits, so
+        # the best thing the network could do was stand on top of the other player perfectly
+        # aimed and never swing. That is exactly what it learned: in reach 70.9 percent of its
+        # decisions, 0.58 blocks away, swinging on 1.2 percent of them and landing nothing.
+        position = POSITION_SHARE * (0.3 * closed + 0.5 * aim + 0.2 * on_body)
+        return position + self.landed
+
+    def success(self):
+        return self.landed >= self.hits_wanted
+
+    def expert(self):
+        sim = self.sim
+        base, codes = self._plan()
+        delta = sim.pos[:, 1] - sim.pos[:, 0]
+        eye = sim.pos[:, 0] + np.array([0.0, C.EYE_HEIGHT, 0.0])
+        chest = sim.pos[:, 1] + np.array([0.0, C.PLAYER_HEIGHT / 2.0, 0.0])
+        want_yaw, want_pitch = view_angles(chest - eye)
+        self._steer(base, want_yaw, want_pitch)
+        gap = np.hypot(delta[:, 0], delta[:, 2])
+        base[:, A.FORWARD] = np.where(gap > C.ATTACK_REACH - 0.5, A.KEY_FORWARD, A.NEUTRAL_FORWARD)
+        base[:, A.SPRINT] = gap > C.ATTACK_REACH
+        charged = sim.combat.charge()[:, 0] >= 0.848
+        base[:, A.ATTACK] = np.where(sim.aim_hits()[:, 0] & charged, A.ATTACK_CLICK, 0)
+        return self._join(base, codes)
+
+
+class MeleeSwing(UhcDrill):
+    """Learn the swing schedule and nothing else, with the aim and the range handed to it.
+
+    Why this exists, after the harder one failed. `MeleeContact` asked for closing, aiming and
+    swinging together, and across 3 seeds and 18 million decisions it passed 0 rounds out of
+    every chunk while its own reference controller passed all of them. What it did learn was the
+    approach, reaching melee range on 70.9 percent of its decisions, better than the reference,
+    and then swinging on 1.2 percent of them with almost none of those pointed at the body. So
+    the approach is not the problem and neither is the budget.
+
+    This hands over everything except the one decision left. Both players start 2.5 blocks apart,
+    inside the 3 block reach. The learner starts looking at the other player's chest. Every
+    movement head and both turn heads are locked, so it cannot walk out of range or look away,
+    and the opponent does nothing. The only free choice that matters is when to press attack, and
+    pressing it on a full charge lands a hit while pressing it early wastes the cooldown. That is
+    the charge schedule, which is the thing every other measurement said was missing.
+
+    The check that it is learnable rather than merely easier is in the tests: doing nothing scores
+    0 and random play scores above 0, so there is a gradient to climb from the first rollout.
+    """
+
+    needs = ()
+    limit = 120
+    press = UhcRewardConfig.item_press
+    # One hit, not 2. A landed hit knocks the other player out of the aim line, and with the turn
+    # heads locked the learner cannot follow it, so asking for a second made the drill impossible
+    # rather than easy: its own reference controller landed the first hit at step 5 of every round
+    # and then scored 0, because the geometry it had been handed was gone. One charged hit is the
+    # whole lesson at this rung anyway, and following the knockback belongs to the next one.
+    hits_wanted = 1
+    locked_heads = STAND_STILL + (
+        (A.YAW, A.NEUTRAL_YAW),
+        (A.PITCH, A.NEUTRAL_PITCH),
+        (A.USE, 0),
+        (A.SNEAK, 0),
+    )
+
+    def __init__(self, n_envs: int, seed: int = 0, base: BaseWorld | None = None,
+                 scripts: bool = False):
+        self.landed = np.zeros(n_envs)
+        super().__init__(n_envs, seed, base, scripts)
+        self.rules = UhcKitRules(drop_rate=1.0, full_rate=0.0, empty_rate=1.0,
+                                 gear_drop=0.0, armor_drop=0.0)
+
+    def setup(self, idx):
+        sim = self.sim
+        for env in idx.tolist():
+            angle = float(self.drill_rng.uniform(0.0, 2.0 * np.pi))
+            x = sim.pos[env, 0, 0] + 2.5 * np.cos(angle)
+            z = sim.pos[env, 0, 2] + 2.5 * np.sin(angle)
+            self._put(env, 1, x, sim.pos[env, 0, 1], z)
+            sim.weapon[env, 0] = C.AXE
+            sim.weapon[env, 1] = C.AXE
+            # Hand it the aim. With the turn heads locked it keeps whatever it starts with, so
+            # the geometry holds for the whole round and the swing is the only variable.
+            eye = sim.pos[env, 0] + np.array([0.0, C.EYE_HEIGHT, 0.0])
+            chest = sim.pos[env, 1] + np.array([0.0, C.PLAYER_HEIGHT / 2.0, 0.0])
+            yaw, pitch = view_angles((chest - eye)[None, :])
+            sim.yaw[env, 0] = float(yaw[0])
+            sim.pitch[env, 0] = float(pitch[0])
+        self.landed[idx] = 0.0
+        sim.items.count[idx] = 0
+
+    def _after_step(self) -> None:
+        super()._after_step()
+        self.landed += self.sim.events["hits"][:, 0] - self.sim.events["weak_swings"][:, 0].clip(
+            max=self.sim.events["hits"][:, 0]
+        )
+        self.sim.hp[:] = C.MAX_HEALTH
+
+    def progress(self):
+        """Hits, and a small amount for holding a charged weapon, which is the thing to time."""
+        charged = (self.sim.combat.charge()[:, 0] >= 0.848).astype(float)
+        return self.landed + POSITION_SHARE * charged
+
+    def success(self):
+        return self.landed >= self.hits_wanted
+
+    def expert(self):
+        sim = self.sim
+        base, codes = self._plan()
+        charged = sim.combat.charge()[:, 0] >= 0.848
+        base[:, A.ATTACK] = np.where(sim.aim_hits()[:, 0] & charged, A.ATTACK_CLICK, 0)
+        return self._join(base, codes)
+
 DRILLS: dict[str, type[UhcDrill]] = {
+    "melee_swing": MeleeSwing,
+    "melee_contact": MeleeContact,
     "eat_when_low": EatWhenLow,
     "fire_out": FireOut,
     "water_clutch": WaterClutch,

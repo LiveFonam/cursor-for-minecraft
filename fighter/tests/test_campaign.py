@@ -168,6 +168,7 @@ def test_smoke_run_of_all_three_roles(tmp_path):
     }
     live = progress["experts"][SHOOTER]["published"]
     assert live >= 1 and progress["experts"][BLOCKER]["published"] is None
-    assert progress["roles"][FIGHTER]["experts"] == {"mob": None, SHOOTER: live, BLOCKER: None}
+    assert progress["roles"][FIGHTER]["experts"] == {
+        "mob": None, SHOOTER: live, BLOCKER: None, "sword": None}
     results = K.evaluate_fighter(tmp_path, ["idle"], games=1)
     assert results[0]["games"] == 25 and results[0]["experts"][SHOOTER] == live

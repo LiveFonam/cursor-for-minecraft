@@ -6,6 +6,12 @@ import argparse
 import json
 from pathlib import Path
 
+# Mirrors drills.DRILLS. It is written out rather than imported because importing that module
+# pulls in torch, and the command line has to answer -h without paying for it. A name that is
+# listed here but missing from the registry fails on the dictionary lookup in `drill` below,
+# and test_cli_drill_names holds the two lists together.
+DRILL_NAMES = ("shooting", "blocking", "sword", "swordaxe")
+
 
 def smoke(args: argparse.Namespace) -> int:
     from .evaluate import play_matches
@@ -120,7 +126,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(run=full)
 
     p = commands.add_parser("drill", help="train a skill drill and run its pass test")
-    p.add_argument("name", choices=["shooting", "blocking"])
+    p.add_argument("name", choices=DRILL_NAMES)
     p.add_argument("--out", default=None)
     p.add_argument("--steps", type=int, default=2_000_000)
     p.add_argument("--max-minutes", type=float, default=30.0)
@@ -132,7 +138,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--opponent", default="all")
     p.add_argument("--games", type=int, default=8, help="games per arena, with 25 arenas")
     p.add_argument("--deterministic", action="store_true")
-    p.add_argument("--drill", choices=["shooting", "blocking"], default=None)
+    p.add_argument("--drill", choices=DRILL_NAMES, default=None)
     p.set_defaults(run=evaluate)
 
     p = commands.add_parser("campaign", help="train the experts and the fighter together, see `campaign -h`")

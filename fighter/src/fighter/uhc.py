@@ -60,6 +60,10 @@ class UhcKitRules:
     forced: tuple[int, ...] = ()
     banned: tuple[int, ...] = ()
     removed_gear: tuple[str, ...] = ()
+    # Both off by default so every older run deals the same kits: a crossbow next to the bow, and a fixed
+    # arrow count instead of the kit's own.
+    crossbow: bool = False
+    arrows: int | None = None
 
 
 def _remove_weapon(combat, env: int, seat: int, slot: int) -> None:
@@ -100,6 +104,11 @@ def deal_kits(sim, idx: np.ndarray, rules: UhcKitRules, rng: np.random.Generator
                 sim.ammo[env, seat] = 0
             if "shield" in lost:
                 combat.has_shield[env, seat] = False
+            if rules.crossbow and getattr(sim, "uhc_hands", None) is not None:
+                sim.uhc_hands.crossbow[env, seat] = True
+                sim.loaded[env, seat] = False
+            if rules.arrows is not None and combat.has_bow[env, seat]:
+                sim.ammo[env, seat] = rules.arrows
             pieces = rng.random(4) < rules.armor_drop
             if pieces.any():
                 combat.armor_left[env, seat, pieces] = 0
@@ -208,6 +217,26 @@ class UhcHands:
         return base
 
 
+def _interface(scripts: bool, experts=None, max_ticks: int = UHC_MAX_TICKS):
+    """The plain UHC interface, or the layered one with expert slots and the scripts.
+
+    `experts` is a `uhc_experts.UhcExpertSet`, or a mapping of slot name to a saved network path.
+    Either layer alone is enough to want the layered interface, since both act by narrowing the
+    masks and both are no-ops when empty.
+    """
+    if not scripts and experts is None:
+        return UHC_INTERFACE
+    from .uhc_experts import UhcExpertSet, UhcLayeredInterface
+    from .uhc_scripts import SCRIPTS
+
+    if experts is None or isinstance(experts, dict):
+        loaded = UhcExpertSet(max_ticks=max_ticks)
+        if experts:
+            loaded.load_from(experts)
+        experts = loaded
+    return UhcLayeredInterface(experts=experts, scripts=SCRIPTS if scripts else (), max_ticks=max_ticks)
+
+
 def uhc_nvec() -> np.ndarray:
     """Return the shared head sizes followed by the item head."""
     return UHC_INTERFACE.nvec
@@ -223,9 +252,50 @@ def load_uhc_world(seed: int = 0, size: int = 128, cache: str | None = None) -> 
     return world_pool.load(seed, size, cache, UHC_WORLD)
 
 
+# The tier test UHC kit, the real kit players use. Two independent sources agree on it: the
+# HelixCraft Minecraft-PVP-Kits UHC shulker (github.com/HelixCraft/Minecraft-PVP-Kits) and 12 published UHC
+# tutorials (4 water, 2 lava, about 8 apples plus 2 golden heads, bow and crossbow,
+# blocks, webs). Fixed counts, every item every round: 8 golden apples plus the 2 golden heads as 2 more apples
+# (the simulator has no head item), 4 water, 2 lava, 8 cobwebs, 128 blocks (the kit's 2 stacks of planks), a
+# crossbow beside the bow, 10 arrows. No pearl and no rod, the tier kit has neither. Not modelled: the diamond
+# pickaxe (blocks here dig by hand), Sharpness 3 and Protection 3/2/2/3 (the simulator kit is Sharpness 2,
+# Protection 2), the crossbow's Piercing.
+TIER_KIT_RULES = UhcKitRules(
+    drop_rate=0.0, full_rate=1.0, empty_rate=0.0, gear_drop=0.0, armor_drop=0.0,
+    counts=((I.GOLDEN_APPLE, 10, 10), (I.WATER_BUCKET, 4, 4), (I.LAVA_BUCKET, 2, 2), (I.COBWEB, 8, 8), (I.BLOCK, 128, 128)),
+    banned=(I.PEARL, I.ROD),
+    crossbow=True,
+    arrows=10,
+)
+
+
+def flat_world(size: int = 64) -> BaseWorld:
+    """Return a flat world, grass at Y -1 over stone and air from Y 0 up, flagged `flat`.
+
+    When the UHC fighter fights SynthSarcasm the ground is flat. The copy of its network
+    (synth_bot.py) only knows a flat floor below Y 0, so this is the one world it plays in, and the UHC
+    kit, items and heals all still work on it because it is an ordinary block world.
+    """
+    from .world import blocks as B
+
+    raw = np.zeros((size, size, B.WORLD_HEIGHT), dtype=np.uint16)
+    raw[:, :, 0 - 16 - B.Y_MIN : -1 - B.Y_MIN] = B.STONE
+    raw[:, :, -1 - B.Y_MIN] = B.GRASS
+    # The band must reach above the floor. With (-16, 0) every cell from Y 0 up read as air and a
+    # write there was dropped, so blocks, cobwebs and buckets placed nothing and the fighter could not pillar.
+    world = BaseWorld.from_array(raw, band=(-16, 32))
+    world.flat = True
+    return world
+
+
 @dataclass
 class UhcRewardConfig:
-    """Reward terms added to the shared fight reward. `uhc_checks.py` tests each one."""
+    """Reward terms added to the shared fight reward. `uhc_checks.py` tests each one.
+
+    The last 4 are the contact terms and they are off at zero, so the default reward is exactly
+    what every run before them used. `UHC_CONTACT` below turns them on with the weights the
+    measurements argued for.
+    """
 
     environment_damage: float = 3.0
     heal: float = 1.0
@@ -233,6 +303,61 @@ class UhcRewardConfig:
     burning: float = 0.05
     web: float = 0.02
     item_press: float = 0.002
+    approach: float = 0.0
+    on_target: float = 0.0
+    wild_swing: float = 0.0
+    first_hit: float = 0.0
+
+
+# What the measurements said, and what each weight answers.
+#
+# The approach was priced wrong. The shared spacing potential divides by twice the arena half
+# width, which is 31 blocks here, so closing the whole 26 block opening of a UHC round paid 0.376
+# reward, 0.016 a block, where 1 health of damage pays 0.2 and a poured lava bucket pays about
+# 1.6. Walking the entire length of the fight was worth less than 2 health. `approach` prices
+# closing the opening at 1.6 instead, so reaching the enemy is worth about as much as the hazard
+# that was beating it.
+#
+# Aiming was priced almost flat. The shared aim term is the cosine of the angle error, and at the
+# measured median error of 33 degrees its cosine is 0.84, so correcting the whole error earned
+# 0.016. `on_target` pays for the thing that actually decides a hit, which is whether the view ray
+# meets the other hitbox inside reach. It is a potential, so acquiring the target pays once and
+# losing it costs the same, and staring cannot farm it.
+#
+# A swing that cannot land was free. Of the swings measured, 64.9 percent were out of reach and
+# another 32.0 percent were inside reach with the view pointed away, leaving 3.3 percent with the
+# ray on the body. `wild_swing` charges for the other 96.7 percent, at a quarter of what the
+# existing uncharged swing penalty charges.
+#
+# Nothing happened in the opening. The statistics rows show the first third of a round producing
+# 0 hits and 0 damage while pressing 14 items. `first_hit` pays once for the round's first landed
+# hit, which is the cheapest way to say that contact early is the point.
+# `approach` is set to 0 and kept only so old runs can be reproduced. An adversarial farm hunt
+# found 3 things wrong with it and no measured upside.
+#
+# It pays for the other player's work. Standing perfectly still while a chaser walks in banks
+# +1.817 a round, against +0.014 for the same pose against an opponent that does not move. The
+# gap is a joint quantity and the term never asked who closed it.
+#
+# It leaks over a round even though it telescopes perfectly within one. Toggling it per decision
+# pays +0.000000, but the sum across a round is the terminal potential minus the spawn one, and
+# nothing zeroed the terminal. That is +1.477 a round, and because a quiet round ends at 1200
+# ticks while a round with hits runs to 2400, making contact halves the leak per decision. A term
+# meant to buy contact was paying more for avoiding it.
+#
+# And the A/B found nothing. Three paired chunks, six arms, and the spread between seeds was wider
+# than the gap between arms at every checkpoint.
+#
+# The melee skill it was meant to buy is now trained by the drill ladder instead, which is the
+# right place for it: one seed passed the contact drill in a million decisions through the ladder
+# where the shaped fight spent 18 million and never landed a hit.
+UHC_CONTACT = UhcRewardConfig(
+    approach=0.0,
+    on_target=0.15,
+    wild_swing=0.005,
+    first_hit=0.5,
+    item_press=0.01,
+)
 
 
 class UhcVecEnv(ArenaVecEnv):
@@ -254,13 +379,16 @@ class UhcVecEnv(ArenaVecEnv):
         world_size: int = 128,
         world_cache: str | None = None,
         opponent_eats: bool = True,
+        scripts: bool = False,
+        experts=None,
     ):
         config = sim_config or uhc_sim_config()
         if pool is None:
             pool = OpponentPool(n_envs, seed=seed + 1, max_ticks=max_ticks)
         super().__init__(
             n_envs, pool, config, reward, max_ticks=max_ticks, seed=seed,
-            round_rules=round_rules if round_rules is not None else RoundRules(), interface=UHC_INTERFACE,
+            round_rules=round_rules if round_rules is not None else RoundRules(),
+            interface=_interface(scripts, experts, max_ticks),
         )
         self.rules = rules or UhcKitRules()
         self.uhc_reward = uhc_reward or UhcRewardConfig()
@@ -276,6 +404,13 @@ class UhcVecEnv(ArenaVecEnv):
         self._hp_seen = np.zeros(n_envs)
         self._debt = np.zeros(n_envs)
         self._hazard = np.zeros(n_envs)
+        self._contact_seen = {name: np.zeros(n_envs) for name in ("approach", "on_target")}
+        # The potential the round opened on. A round's shaping sums to minus this and to nothing
+        # else, which is the property that makes it unfarmable: it depends on where the round
+        # started and on nothing the fighter chose.
+        self._contact_spawn = np.zeros(n_envs)
+        self._hit_yet = np.zeros(n_envs, dtype=bool)
+        self._aim_before = np.zeros(n_envs, dtype=bool)
         everyone = np.ones(n_envs, dtype=bool)
         self.sim.reset(everyone)
         self._on_reset(everyone)
@@ -290,11 +425,55 @@ class UhcVecEnv(ArenaVecEnv):
             + cfg.web * combat.in_web[:, 0]
         )
 
+    def _contact_parts(self) -> dict[str, np.ndarray]:
+        """The approach and target potentials, named so a watcher can see each one separately.
+
+        Both are potentials rather than rates. The reward is the change from one decision to the
+        next, so closing ground pays once and giving it back costs the same, and neither can be
+        farmed by holding a position.
+        """
+        cfg = self.uhc_reward
+        sim = self.sim
+        if cfg.approach == 0.0 and cfg.on_target == 0.0:
+            zero = np.zeros(sim.n)
+            return {"approach": zero, "on_target": zero.copy()}
+        delta = sim.pos[:, 1] - sim.pos[:, 0]
+        distance = np.hypot(delta[:, 0], delta[:, 2])
+        # Scaled by the ground the round actually opens with rather than by the arena, which is
+        # what diluted this term, and one sided so standing inside reach is not punished.
+        span = max(sim.cfg.spawn_max - self.reward_cfg.best_range, 1.0)
+        far = np.clip(distance - self.reward_cfg.best_range, 0.0, span) / span
+        return {
+            "approach": -cfg.approach * far,
+            "on_target": cfg.on_target * sim.aim_hits()[:, 0].astype(float),
+        }
+
+    def _contact_now(self, ev: dict[str, np.ndarray], actions: np.ndarray) -> dict[str, np.ndarray]:
+        """The 2 contact terms that are events rather than potentials."""
+        cfg = self.uhc_reward
+        sim = self.sim
+        swinging = actions[:, A.ATTACK] > 0
+        # The aim as it was when the swing was thrown, captured before the simulator stepped,
+        # because by the time a reward is worked out both players have already moved.
+        wild = swinging & ~self._aim_before
+        landed = ev["hits"][:, 0] > 0
+        first = landed & ~self._hit_yet
+        self._hit_yet |= landed
+        return {
+            "wild_swing": -cfg.wild_swing * wild,
+            "first_hit": cfg.first_hit * first,
+        }
+
     def _sync_reward_state(self, idx: np.ndarray) -> None:
         self._lost_seen[idx] = self.sim.combat.environment_damage[idx, 0]
         self._hp_seen[idx] = self.sim.hp[idx, 0]
         self._debt[idx] = 0.0
         self._hazard[idx] = self._hazard_potential()[idx]
+        parts = self._contact_parts()
+        for name, value in parts.items():
+            self._contact_seen[name][idx] = value[idx]
+        self._contact_spawn[idx] = sum(value[idx] for value in parts.values())
+        self._hit_yet[idx] = False
 
     def _on_reset(self, mask: np.ndarray) -> None:
         super()._on_reset(mask)
@@ -309,6 +488,10 @@ class UhcVecEnv(ArenaVecEnv):
         joined = np.asarray(actions, dtype=np.int64)
         self._actions = self.hands.apply(0, joined[:, :ITEM_HEAD], joined[:, ITEM_HEAD])
 
+    def _before_step(self) -> None:
+        super()._before_step()
+        self._aim_before = self.sim.aim_hits()[:, 0].copy()
+
     def _opponent_actions(self) -> np.ndarray:
         sim = self.sim
         base = self.pool.act(sim, 1).copy()
@@ -318,6 +501,27 @@ class UhcVecEnv(ArenaVecEnv):
             codes[low] = I.GOLDEN_APPLE
             base[low, A.USE] = 1
         return self.hands.apply(1, base, codes)
+
+    def _outcome_reward(self, ko: np.ndarray, timeout: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """The parent's outcome, with the end of round potential paid back.
+
+        Shaping by a potential only leaves the best policy alone if the potential is zero at the
+        end. Ours was not, so a round's shaping summed to the terminal potential minus the spawn
+        one, and the terminal half is something the fighter chooses: close the ground, stall, and
+        bank it. A farm hunt measured +1.816 a round that way, and because a quiet round ends at
+        1200 ticks while a round with hits runs to 2400, avoiding contact paid better per decision
+        than making it.
+
+        Paying the terminal potential back leaves minus the spawn potential, which depends only on
+        where the round opened and on nothing the fighter did, so there is nothing left to farm.
+        """
+        bonus, outcome = super()._outcome_reward(ko, timeout)
+        held = sum(self._contact_seen.values())
+        settled = -np.where(ko | timeout, held, 0.0)
+        # Named in the outcome terms so the farm watcher can see it. A payback the ledger cannot
+        # explain is a payback nobody can audit, which is how the leak survived in the first place.
+        self.outcome_terms["contact_settled"] = settled
+        return bonus + settled, outcome
 
     def _reward(self, ev: dict[str, np.ndarray], actions: np.ndarray) -> np.ndarray:
         reward = super()._reward(ev, actions)
@@ -335,12 +539,23 @@ class UhcVecEnv(ArenaVecEnv):
         hazard = self._hazard_potential()
         hazard_gain = hazard - self._hazard
         self._hazard = hazard
+        parts = self._contact_parts()
+        gains = {name: value - self._contact_seen[name] for name, value in parts.items()}
+        self._contact_seen = parts
+        now = self._contact_now(ev, actions)
+        contact_gain = sum(gains.values())
+        # Kept so `uhc_stats.UhcFightEnv` can label each one for the watcher without working any
+        # of it out a second time, which would count the round's first hit twice.
+        self.contact_terms = {**gains, **now}
         return (
             reward
             - cfg.environment_damage * lost / C.MAX_HEALTH
             + cfg.heal * credit / C.MAX_HEALTH
             + hazard_gain
             - cfg.item_press * self.hands.pressed[:, 0]
+            + contact_gain
+            + now["wild_swing"]
+            + now["first_hit"]
         )
 
     def close(self) -> None:

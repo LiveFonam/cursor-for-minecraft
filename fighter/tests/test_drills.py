@@ -147,3 +147,38 @@ def test_drills_leave_out_the_widest_turns():
         assert not yaw[:, np.abs(A.YAW_DELTAS) > DRILL_MAX_YAW].any()
         assert not pitch[:, np.abs(A.PITCH_DELTAS) > DRILL_MAX_PITCH].any()
         assert yaw[:, A.NEUTRAL_YAW].all() and pitch[:, A.NEUTRAL_PITCH].all()
+
+
+def test_cli_drill_names_match_the_registry():
+    """The command line lists the drill names by hand to avoid importing torch for -h."""
+    from fighter.cli import DRILL_NAMES
+    from fighter.drills import DRILLS
+
+    assert set(DRILL_NAMES) == set(DRILLS)
+
+
+def test_the_matched_control_cannot_select_the_sword():
+    """The sword arm and its control differ in exactly 1 thing, whether the sword is legal.
+
+    The weapon head is not laid out in slot order. `A.WEAPON_ACTION` maps a weapon slot to its
+    column, so a test that indexes the head by the slot number reads the wrong column and passes
+    for the wrong reason. It also has to check that keeping the weapon in hand stays legal in both
+    arms, since a control forced to press a weapon action every decision can never charge a swing.
+    """
+    from fighter.drills import AxeWindowDrill, SwordWindowDrill
+
+    start = A.HEAD_OFFSETS[A.WEAPON]
+    width = A.NVEC[A.WEAPON]
+    with_sword = SwordWindowDrill(4, seed=1)
+    without = AxeWindowDrill(4, seed=1)
+    try:
+        for env, sword_legal in ((with_sword, True), (without, False)):
+            mask = env.action_masks()
+            assert mask[:, start : start + width].shape[1] == width
+            assert bool(mask[:, start + A.WEAPON_ACTION[C.SWORD]].all()) is sword_legal
+            assert mask[:, start + A.WEAPON_ACTION[C.AXE]].all()
+            assert mask[:, start + A.WEAPON_KEEP].all()
+            assert (env.sim.weapon[:, 0] == C.AXE).all()
+    finally:
+        with_sword.close()
+        without.close()

@@ -40,13 +40,20 @@ ENEMY_DISTANCE = 32
 ENEMY_CROSSBOW = 50
 ENEMY_BOW = 51
 ENEMY_SHIELD_RAISED = 53
+ENEMY_SHIELD_DISABLED = 54
 ENEMY_FACING = 55
 ENEMY_USING_RANGED = 57
 
 SHOOTER = "shooter"
 BLOCKER = "blocker"
 MOB = "mob"
+SWORD = "sword"
 ALL_HEADS = tuple(range(len(A.NVEC)))
+
+# How long after a shield breaks the window is still worth drawing the sword for. The disable
+# lasts `C.SHIELD_DISABLE_TICKS`, and the input is that timer scaled by it, so a threshold of
+# 0.2 is the last fifth of the window, which is about the time 1 swap and 1 swing take.
+SWORD_WINDOW = 0.2
 
 
 class ExpertRejected(ValueError):
@@ -66,6 +73,15 @@ def enemy_ranged(obs: np.ndarray) -> np.ndarray:
 def enemy_far(obs: np.ndarray) -> np.ndarray:
     """Return where the enemy is at least the takeover range away."""
     return obs[:, ENEMY_DISTANCE] * RANGE_SCALE >= TAKEOVER_RANGE
+
+
+def sword_active(obs: np.ndarray) -> np.ndarray:
+    """Return where the enemy shield is broken and the enemy is inside melee range.
+
+    Both conditions are read from inputs a client can see, the enemy's disable timer and its
+    distance, so the takeover is legal in a real game and not a peek at simulator state.
+    """
+    return (obs[:, ENEMY_SHIELD_DISABLED] > SWORD_WINDOW) & ~enemy_far(obs)
 
 
 def shield_facing(obs: np.ndarray) -> np.ndarray:
@@ -141,7 +157,15 @@ def mob_spec(
 
 SHOOTER_SPEC = ExpertSpec(SHOOTER, (A.YAW, A.PITCH, A.USE, A.LOCK_AIM), shooter_active)
 BLOCKER_SPEC = ExpertSpec(BLOCKER, (A.YAW, A.PITCH, A.USE), blocker_active)
-SPECS = (mob_spec(), SHOOTER_SPEC, BLOCKER_SPEC)
+# The sword slot takes 1 head, the weapon choice, and only inside the window after a shield
+# breaks. That is the whole of what the measurement supports: a matched pair on 3 seeds, both
+# arms starting on the axe and differing only in whether the sword could be drawn, gave 199.9
+# health against 195.7, so plus 4.20 with a standard error of 1.00. A couple of percent, in one
+# narrow window, is exactly the shape of thing a slot should own rather than a whole network, and
+# the 6 scripted overrides that failed earlier failed because they held the sword all round and
+# paid for it in uncharged swings.
+SWORD_SPEC = ExpertSpec(SWORD, (A.WEAPON,), sword_active, every_row)
+SPECS = (mob_spec(), SHOOTER_SPEC, BLOCKER_SPEC, SWORD_SPEC)
 EXPERT_NAMES = tuple(spec.name for spec in SPECS)
 
 

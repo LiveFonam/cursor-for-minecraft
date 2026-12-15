@@ -338,7 +338,9 @@ def test_synth_imports_leave_no_trace(tmp_path):
 
 def test_synth_refuses_a_block_world():
     with pytest.raises(ValueError, match="flat arena"):
-        synth_bot.synth(SimpleNamespace(world=object()), 1, np.random.default_rng(0))
+        # a block world that is not uhc.flat_world(): its base carries no flat flag
+        synth_bot.synth(SimpleNamespace(world=SimpleNamespace(base=SimpleNamespace(flat=False))), 1,
+                        np.random.default_rng(0))
 
 
 @pytest.mark.skipif(

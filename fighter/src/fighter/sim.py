@@ -118,8 +118,15 @@ class SimConfig:
 
     @classmethod
     def uhc(cls) -> "SimConfig":
-        """Return the long range UHC round setup."""
-        return cls(kits=("uhc",), arena_half=15.5, spawn_min=24.0, spawn_max=28.0, hunger=True)
+        """Return the long range UHC round setup.
+
+        The arena is 64 blocks across rather than 31. At 31 a round opened 24 to 28 blocks apart,
+        which put both players almost on the boundary at spawn, so there was nowhere to retreat to.
+        Backing off to heal is a real UHC move, since eating takes 32 ticks with no shield and a
+        player who eats in reach is eating for free, and it was not expressible in a box that
+        small. 64 leaves about 18 blocks behind each player inside a 128 block world.
+        """
+        return cls(kits=("uhc",), arena_half=32.0, spawn_min=24.0, spawn_max=28.0, hunger=True)
 
 
 def look_vectors(yaw: np.ndarray, pitch: np.ndarray) -> np.ndarray:
@@ -138,13 +145,28 @@ def ray_box(
     max_t: float | np.ndarray,
 ) -> np.ndarray:
     """Return which rays reach the box within max_t units of the direction."""
+    return ray_box_entry(origin, direction, box_min, box_max, max_t)[0]
+
+
+def ray_box_entry(
+    origin: np.ndarray,
+    direction: np.ndarray,
+    box_min: np.ndarray,
+    box_max: np.ndarray,
+    max_t: float | np.ndarray,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return which rays reach the box, and how far along each ray it is entered.
+
+    The distance is what decides whether a block is in the way, since vanilla resolves an attack
+    against whichever of the body and the world the ray meets first.
+    """
     d = np.where(np.abs(direction) < 1e-9, 1e-9, direction)
     t1 = (box_min - origin) / d
     t2 = (box_max - origin) / d
     near = np.minimum(t1, t2).max(axis=-1)
     far = np.maximum(t1, t2).min(axis=-1)
     entry = np.maximum(near, 0.0)
-    return (far >= entry) & (entry <= max_t)
+    return (far >= entry) & (entry <= max_t), entry
 
 
 def armor_reduce(damage: np.ndarray, armor: float, toughness: float) -> np.ndarray:
@@ -445,12 +467,22 @@ class Sim:
         return low, high
 
     def aim_hits(self, reach: float = C.ATTACK_REACH) -> np.ndarray:
-        """Return which players' view rays meet the other hitbox within reach."""
+        """Return which players' view rays meet the other hitbox within reach.
+
+        A solid block nearer along the ray than the body stops the swing, the way vanilla resolves
+        an attack against whichever of the two the ray meets first. Without this a placed block is
+        cover against arrows, which stop on the world, and no cover at all in melee, so walling up
+        before a heal could never be worth learning. The flat arena's own pillars keep their
+        separate test because that arena carries no world.
+        """
         low, high = self.boxes()
         eyes, look = self.eyes(), self.look()
-        hits = ray_box(eyes, look, low[:, ::-1], high[:, ::-1], reach)
+        hits, entry = ray_box_entry(eyes, look, low[:, ::-1], high[:, ::-1], reach)
         if self.pillars is not None:
             hits = hits & self.pillars.view_open(np.arange(self.n), eyes, look, low[:, ::-1], high[:, ::-1], reach)
+        if self.world is not None and hits.any():
+            blocked, _cell, _face, distance = self.world.ray_block_many(eyes, look, reach)
+            hits = hits & ~(blocked & (distance < entry))
         return hits
 
     def attack_multiplier(self) -> np.ndarray:

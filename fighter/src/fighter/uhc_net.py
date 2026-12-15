@@ -54,16 +54,17 @@ class UhcExtractor(BaseFeaturesExtractor):
         )
 
 
-def uhc_policy_kwargs() -> dict:
-    """Return the network settings of the UHC fighter."""
+def uhc_policy_kwargs(wide: float = 1.0) -> dict:
+    """Return the network settings of the UHC fighter, with every hidden layer scaled by wide."""
+    scale = lambda units: [max(16, int(round(u * wide))) for u in units]
     return {
         "features_extractor_class": UhcExtractor,
-        "net_arch": {"pi": list(POLICY_UNITS), "vf": list(VALUE_UNITS)},
+        "net_arch": {"pi": scale(POLICY_UNITS), "vf": scale(VALUE_UNITS)},
         "activation_fn": nn.ReLU,
     }
 
 
-def build_uhc_model(env, seed: int = 7, device: str = "cpu", **ppo) -> MaskablePPO:
+def build_uhc_model(env, seed: int = 7, device: str = "cpu", wide: float = 1.0, **ppo) -> MaskablePPO:
     """Create a masked PPO model with the UHC network."""
     settings = {
         "learning_rate": 3e-4,
@@ -77,5 +78,5 @@ def build_uhc_model(env, seed: int = 7, device: str = "cpu", **ppo) -> MaskableP
     }
     settings.update(ppo)
     return MaskablePPO(
-        "MlpPolicy", env, policy_kwargs=uhc_policy_kwargs(), seed=seed, device=device, verbose=0, **settings
+        "MlpPolicy", env, policy_kwargs=uhc_policy_kwargs(wide), seed=seed, device=device, verbose=0, **settings
     )

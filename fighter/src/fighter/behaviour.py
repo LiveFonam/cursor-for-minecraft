@@ -8,6 +8,7 @@ from pathlib import Path
 
 import numpy as np
 
+from . import actions as A
 from . import constants as C
 from .campaign import FIGHTER, MAX_TICKS, ExpertStore, NumpyPolicy, load_experts, read_config
 from .env import ArenaVecEnv
@@ -36,6 +37,9 @@ LOADED_BY_TICK = 40
 FOLLOWUP_DISABLE_TICKS = 10
 FOLLOWUP_KNOCKBACK_TICKS = C.HURT_TICKS + 10
 FOLLOWUP_FLIGHT_TICKS = 20
+FULL_CHARGE = 0.848   # the damage multiplier the simulator notes treat as a charged swing
+TECHNIQUES = ("crit", "sprint_hit", "disable")
+TECHNIQUE_KEYS = tuple(f"{t}_{k}" for t in TECHNIQUES for k in ("chances", "taken", "landed"))
 
 
 class RoundTracker:
@@ -97,6 +101,48 @@ class RoundTracker:
         self.flight_until[arenas] = -1
 
 
+class TechniqueTracker:
+    """Chance, taken and landed counts for the fighter's core axe techniques.
+
+    A chance is a decision where the technique was actually available, taken is an attack
+    click in that state, and landed is the event the technique is meant to produce. A raw
+    crit count cannot say whether the fighter picks its moments or simply swings often, and
+    the ratio of taken to chances is what answers that.
+
+    crit        in reach and aimed, off the ground and falling, swing charged, enemy not hurt
+    sprint_hit  in reach and aimed, sprinting on the ground, swing charged, enemy not hurt
+    disable     in reach and aimed, holding the axe, enemy shield raised and not already disabled
+    """
+
+    def __init__(self, n: int):
+        self.n = n
+        self.totals = dict.fromkeys(TECHNIQUE_KEYS, 0.0)
+
+    def step(self, live, sim, actions, held, ev) -> None:
+        """Count one decision of every arena from the state before it and its events."""
+        aimed = sim.aim_hits()[:, 0]
+        charged = sim.attack_multiplier()[:, 0] >= FULL_CHARGE
+        fresh = sim.hurt_timer[:, 1] == 0
+        falling = ~sim.on_ground[:, 0] & (sim.vel[:, 0, 1] < 0.0)
+        guarded = (sim.shield_ticks[:, 1] >= C.SHIELD_RAISE_TICKS) & (sim.shield_disabled[:, 1] == 0)
+        swung = actions[:, A.ATTACK] != 0
+        chances = {
+            "crit": aimed & charged & fresh & falling,
+            "sprint_hit": aimed & charged & fresh & sim.sprinting[:, 0] & sim.on_ground[:, 0],
+            "disable": aimed & charged & guarded & (held == C.AXE),
+        }
+        landed = {
+            "crit": ev["crits"][:, 0] > 0,
+            "sprint_hit": (ev["hits"][:, 0] > 0) & sim.sprinting[:, 0],
+            "disable": ev["shield_breaks"][:, 0] > 0,
+        }
+        for name in TECHNIQUES:
+            had = chances[name] & live
+            self.totals[f"{name}_chances"] += float(had.sum())
+            self.totals[f"{name}_taken"] += float((had & swung).sum())
+            self.totals[f"{name}_landed"] += float((had & landed[name]).sum())
+
+
 def measure(
     policy,
     opponent,
@@ -150,6 +196,7 @@ def measure(
     hold = np.zeros(C.NUM_WEAPONS)
     totals = dict.fromkeys(COUNTS, 0.0)
     tracker = RoundTracker(n_envs)
+    techniques = TechniqueTracker(n_envs)
     while (played < games_per_arena).any():
         live = played < games_per_arena
         before = sim.loaded[:, 0].copy()
@@ -165,6 +212,7 @@ def measure(
         totals["crossbow_shots"] += float(ev["arrows_fired"][live & (held == C.CROSSBOW), 0].sum())
         totals["bow_shots"] += float(ev["arrows_fired"][live & (held == C.BOW), 0].sum())
         totals["shots_into_shield"] += float(ev["arrows_blocked"][live, 1].sum())
+        techniques.step(live, sim, actions, held, ev)
         tracker.step(live, seen["ticks"], seen["loaded"], seen["load_ticks"], held, ev)
         tracker.finish(np.flatnonzero(done), live)
         for arena in np.flatnonzero(done):
@@ -182,6 +230,7 @@ def measure(
         "hold": {name: round(float(share[i]), 4) for name, i in (("sword", C.SWORD), ("axe", C.AXE), ("bow", C.BOW), ("crossbow", C.CROSSBOW))},
         **{key: round(value / games, 3) for key, value in totals.items()},
         **{key: round(value / games, 3) for key, value in tracker.totals.items()},
+        **{key: round(value / games, 3) for key, value in techniques.totals.items()},
     }
 
 
