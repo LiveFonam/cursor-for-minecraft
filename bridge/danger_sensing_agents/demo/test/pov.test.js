@@ -197,6 +197,34 @@ test('!follow attaches, comes back after a respawn, and !unfollow lets go', asyn
   assert.ok(!rcon.has('spectate Agent1'), 'after !unfollow a respawn does not grab the camera')
 })
 
+test('a death during a task never takes the camera from a player flying free', async () => {
+  const { c, rcon, timers } = rig({ [PICK]: found(0) })
+  c.stage = STAGE
+  await c.taskStarted('diamond_pickaxe')
+  const cues = timers.timeouts.size
+  await c.agentSpawned()
+  assert.ok(!rcon.has('spectate Agent1'))
+  assert.equal(c.following, false)
+  assert.equal(timers.timeouts.size, cues, 'no camera retry is waiting')
+  await c.handle('!pov', 'Viewer')
+  assert.equal(rcon.sent.filter(s => s === 'spectate Agent1 Viewer').length, 1, '!pov still works after a death')
+  await c.handle('!spec', 'Viewer')
+  assert.ok(rcon.sent.includes('execute as Viewer run spectate'), '!spec still lets go')
+  rcon.sent.length = 0
+  await c.agentSpawned()
+  assert.ok(!rcon.has('spectate Agent1'))
+})
+
+test('a reset asks the agents to put their own effects back, after the scene clears them', async () => {
+  const { c, rcon, agents } = rig()
+  c.stage = STAGE
+  let sentBefore = -1
+  agents.reapplyEffects = async () => { sentBefore = rcon.sent.length }
+  await c.reset()
+  assert.ok(sentBefore > rcon.sent.indexOf('effect clear Agent1'))
+  assert.ok(rcon.sent.includes('effect clear Agent1'))
+})
+
 test('handover after he flew away: he is brought back in a normal mode and the item is counted', async () => {
   let held = 0
   const { c, rcon, timers } = rig({ [PICK]: () => found(held) })
@@ -270,30 +298,10 @@ test('the walk to him goes to the base, and he is only moved once the agent has 
   done()
 })
 
-test('!evil uses the base he is in, keeps a stocked chest, and closes the gap first', async () => {
-  const { c, rcon } = rig({ 'director status': 'Unknown command' })
-  c.stage = STAGE
-  await c.handle('!chest', 'Viewer')
-  rcon.sent.length = 0
-  await c.handle('!evil', 'Viewer')
-  assert.ok(!rcon.has('red_bed'), 'no second base')
-  assert.ok(!rcon.has(' chest['))
-  assert.ok(!rcon.sent.some(s => s.includes(' air') && s.startsWith('fill')), 'nothing in the base is cleared')
-  const seal = scene.sealCommands(STAGE).find(c => c.includes('iron_door['))
-  assert.ok(seal.includes('iron_door['), 'the door is shut, not walled over')
-  const creeper = rcon.sent.findIndex(s => s.startsWith('summon minecraft:creeper'))
-  assert.ok(rcon.sent.indexOf(seal) >= 0 && rcon.sent.indexOf(seal) < creeper)
-  assert.ok(rcon.sent.includes(tpTo('Viewer', scene.spots(STAGE).player, -90)))
-  await c.handle('!stop', 'Viewer')
-  rcon.sent.length = 0
-  await c.handle('!evil', 'Viewer')
-  assert.ok(rcon.has('red_bed'), 'a base already blown up is put back')
-})
-
-test('!1v1 returns him to the base', async () => {
+test('the arena fight returns him to the base', async () => {
   const { c, rcon, child } = rig({ 'scoreboard players get': n => `${n.split(' ')[3]} has 0 [demo_deaths]` })
   c.stage = STAGE
-  const pending = c.handle('!1v1', 'Viewer')
+  const pending = c.enqueue(() => c.duel())
   for (let i = 0; i < 60 && !child.listenerCount('ready'); i++) await new Promise(resolve => setImmediate(resolve))
   child.emit('ready')
   await pending

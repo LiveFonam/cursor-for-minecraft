@@ -301,7 +301,7 @@ test('the survival modes run in this order, above the jobs', () => {
   const ctx = { bot, agents: fakeAgents(bot) }
   const m = makeModes(ctx)
   assert.deepEqual(m.modes.map(x => x.name),
-    ['escape', 'kill', 'retreat', 'avoid', 'guard', 'mobfight', 'defend', 'findfood', 'eat', 'give', 'come', 'resupply', 'craft', 'torches', 'gather', 'build', 'mine', 'explore', 'farm', 'follow', 'guardpost', 'idle'])
+    ['escape', 'kill', 'retreat', 'avoid', 'guard', 'mobfight', 'defend', 'stance', 'findfood', 'eat', 'give', 'come', 'errand', 'resupply', 'craft', 'torches', 'gather', 'build', 'mine', 'explore', 'farm', 'escort', 'follow', 'patrol', 'guardpost', 'idle'])
   assert.ok(ctx.danger instanceof DangerAssessor)
 })
 

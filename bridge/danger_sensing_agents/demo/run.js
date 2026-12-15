@@ -7,14 +7,15 @@
 const fs = require('fs')
 const { Vec3 } = require('vec3')
 const path = require('path')
+const { goals } = require('mineflayer-pathfinder')
 const { Agents } = require('../agents')
 const { parseChatLine, parseMessage } = require('../commands')
 const { loadSettings, missingFighterFiles, hasNetwork } = require('./settings')
 const { DemoController } = require('./controller')
-const { EvilBrain } = require('./evil_brain')
 const { spawnDuel: defaultDuel } = require('./duel')
 const scene = require('./scene')
 const { contents, withdraw } = require('../skills/storage')
+const { walkTo } = require('../skills/move')
 const { walkHome, runAsWalk } = require('./walk_home')
 const { passDoor, sideOf, doorGate, keepDoorWhole } = require('./door')
 
@@ -22,7 +23,32 @@ const log = (...a) => console.error('[demo]', ...a)
 const GOAL_COMMANDS = new Set(['craft', 'get'])
 const SEE_TRIES = 20
 const LEAVE_MS = 45000
+const SHUTDOWN_FIGHT_MS = 12000
 const sameName = (a, b) => String(a).toLowerCase() === String(b).toLowerCase()
+
+// Lines the player typed, from a server log. Only real player chat counts, so a /say made to look like him does not
+function chatLines (file, player) {
+  const line = new RegExp(`\\]: (?:\\[Not Secure\\] )?<${player}> (.*?)\\s*$`, 'i')
+  let at
+  try {
+    at = fs.statSync(file).size
+  } catch {
+    log(`no server log at ${file}, so !stop cannot be heard during a fight`)
+    return () => []
+  }
+  return () => {
+    let size
+    try { size = fs.statSync(file).size } catch { return [] }
+    if (size <= at) return []
+    const chunk = Buffer.alloc(size - at)
+    const fd = fs.openSync(file, 'r')
+    try { fs.readSync(fd, chunk, 0, chunk.length, at) } finally { fs.closeSync(fd) }
+    const end = chunk.lastIndexOf(10)
+    if (end < 0) return []
+    at += end + 1
+    return chunk.subarray(0, end).toString('utf8').split('\n').map(l => line.exec(l)?.[1]).filter(Boolean)
+  }
+}
 
 class DemoAgents extends Agents {
   constructor (opts, settings) {
@@ -206,6 +232,35 @@ class DemoAgents extends Agents {
     return this.ctxs.get(this.demo.agent)?.bot || null
   }
 
+  // Before a fight in the world: the agent walks away from him until the time runs out. Never digs, and never holds the
+  // fight up, which starts from wherever it got to
+  async walkAwayFrom (from, blocks, ms, stopped = new Promise(() => {})) {
+    const ctx = this.ctxs.get(this.demo.agent)
+    if (!ctx?.bot?.entity || !ctx.manager) return
+    const away = async token => {
+      ctx.bot.pathfinder.setMovements(this.noDigMoves(ctx.bot))
+      await walkTo(ctx.bot, new goals.GoalInvert(new goals.GoalNear(from.x, from.y, from.z, blocks)), token, { ms, tries: 0, log })
+      return 'done'
+    }
+    let timer
+    const limit = new Promise(resolve => { timer = setTimeout(() => resolve('late'), ms) })
+    try {
+      const r = await Promise.race([runAsWalk(ctx, away), limit, stopped.then(() => 'late')])
+      if (r === 'late') ctx.manager.setOff('demohome', 'late')
+    } catch (err) {
+      log(`${ctx.bot.username} walking away: ${err.message}`)
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  // The agent's bot is what reads chat, so while the fighter has its name his lines come from the server's log. Gives a
+  // function that returns what the player said since it was last called
+  fightChat () {
+    const dir = process.env.AGENTS_SERVER_DIR || path.join(this.demo.sourceRoot, 'server-agents')
+    return chatLines(path.join(dir, 'logs', 'latest.log'), this.demo.player)
+  }
+
   // Between tasks the agent stays in the base instead of wandering off for food. The next task clears this
   holdAtBase () {
     const ctx = this.ctxs.get(this.demo.agent)
@@ -235,8 +290,11 @@ async function main () {
     metrics: settings.metrics,
     miner: 'branch'
   }, settings)
-  const shutdown = () => {
+  const shutdown = async () => {
     log('closing')
+    // a fight in the world hands the bag and the rules back first, for as long as that reasonably takes
+    const limit = new Promise(resolve => setTimeout(resolve, SHUTDOWN_FIGHT_MS))
+    await Promise.race([agents.controller?.finishWorldDuel().catch(err => log(err.message)), limit])
     agents.close()
     setTimeout(() => process.exit(0), 1500)
   }
@@ -245,16 +303,16 @@ async function main () {
   await agents.start()
   if (!agents.rcon) throw new Error('The demo needs RCON on the server')
   await agents.rcon.send(`whitelist add ${settings.player}`)
-  const missing = missingFighterFiles(settings)
+  const to = settings.fightServer
+  if (to) log(`!1v1 sends ${settings.player} to ${to.host}:${to.port}. Coming back needs accepts-transfers=true on this server`)
+  const missing = to ? [] : missingFighterFiles(settings)
   if (missing.length) log(`!1v1 will not work, missing: ${missing.join(', ')}`)
   if (!hasNetwork(settings.agentRun)) log(`the agent cannot fight mobs, no network in ${settings.agentRun}. Set DEMO_AGENT_RUN`)
   const bot = agents.agentBot()
   if (!bot?.entity) throw new Error('The agent did not join')
   const p = bot.entity.position.floored()
-  const brain = new EvilBrain({ log })
-  log(brain.enabled ? 'evil god: the model picks the plan, the script runs it' : 'evil god: no API key, using the scripted plan')
   const spawnDuel = settings.duelModule ? require(settings.duelModule).spawnDuel : defaultDuel
-  agents.controller = new DemoController({ settings, rcon: agents.rcon, agents, spawnDuel, log, brain })
+  agents.controller = new DemoController({ settings, rcon: agents.rcon, agents, spawnDuel, log })
   await agents.controller.begin({ x: p.x, y: p.y, z: p.z })
   log(`demo ready for ${settings.player}. Type !help in chat.`)
 }
@@ -266,4 +324,4 @@ if (require.main === module) {
   })
 }
 
-module.exports = { DemoAgents }
+module.exports = { DemoAgents, chatLines }

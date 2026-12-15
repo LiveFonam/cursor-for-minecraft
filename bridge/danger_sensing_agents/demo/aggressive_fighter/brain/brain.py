@@ -1,9 +1,3 @@
-"""The whole reference best in numpy: raw 126 inputs in, one action of 11 heads out.
-
-The order is the one its play loop uses: plan rules and their 4 inputs, then the experts through the masks, then the
-scaled inputs through the network, taking the top allowed choice of every head (the show match setting).
-"""
-
 import json
 
 import numpy as np
@@ -32,7 +26,7 @@ def load_part(data, prefix):
 
 
 class BestBrain:
-    MAX_STEPS = 1200  # the play loop's round length, which its plan rules are built with
+    MAX_STEPS = 1200
 
     def __init__(self, path, seed=0):
         with np.load(path, allow_pickle=False) as data:
@@ -54,7 +48,6 @@ class BestBrain:
         self.skills.blocker.runtime.state.pop(key, None)
 
     def prepare(self, raw_row, key=0):
-        """Plan rules and experts for one raw row: returns the finished row and its mask."""
         raw = np.array(raw_row, dtype=np.float32)[None]
         if raw.shape[1] != self.dim:
             raise ValueError(f"the best takes {self.dim} inputs, got {raw.shape[1]}")

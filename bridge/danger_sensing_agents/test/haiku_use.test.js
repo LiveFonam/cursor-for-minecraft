@@ -10,7 +10,6 @@ const { makeModes } = require('../behaviors')
 const { Friends, Blackboard } = require('../targets')
 const { Agents } = require('../agents')
 const { DemoAgents } = require('../demo/run')
-const { EvilBrain } = require('../demo/evil_brain')
 
 const OWNER = 'TestOwner'
 const KEY = 'sk-test-secret'
@@ -104,15 +103,6 @@ test('the designer logs the tokens of every try', async () => {
   d.client = fakeClient(async () => textReply('not json', { input_tokens: 2000, output_tokens: 40 }))
   await d.design('tower', 'a small tower')
   assert.equal(lines.filter(l => /designer.*in 2000/.test(l)).length, 2, lines.join(' | '))
-})
-
-test('the evil planner logs its tokens, even for an answer that lands after its timeout', async () => {
-  const lines = []
-  const late = () => new Promise(resolve => setTimeout(() => resolve(textReply('{}', { input_tokens: 77, output_tokens: 4 })), 30))
-  const brain = new EvilBrain({ log: l => lines.push(l), client: fakeClient(late), credentials: { key: KEY }, timeoutMs: 5 })
-  await assert.rejects(() => brain.request('system', {}), /timed out/)
-  await new Promise(resolve => setTimeout(resolve, 50))
-  assert.equal(lines.filter(l => /evil-brain.*in 77/.test(l)).length, 1, lines.join(' | '))
 })
 
 test('the parser hands shortcut lines to the translator only when asked, with the shortcut kept', () => {

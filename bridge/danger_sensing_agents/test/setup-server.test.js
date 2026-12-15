@@ -113,13 +113,13 @@ test('rejects a download with the wrong checksum', async () => {
 })
 
 test('rejects a file name that could leave the server folder', async () => {
-  const api = await fakeApi({ fileName: '../evil.jar' })
+  const api = await fakeApi({ fileName: '../outside.jar' })
   const dir = tempDir()
   try {
     const result = await runScript(api.url, dir)
     assert.notEqual(result.status, 0)
     assert.match(result.output, /Unexpected file name/)
-    assert.equal(fs.existsSync(path.join(path.dirname(dir), 'evil.jar')), false)
+    assert.equal(fs.existsSync(path.join(path.dirname(dir), 'outside.jar')), false)
   } finally {
     await api.close()
   }

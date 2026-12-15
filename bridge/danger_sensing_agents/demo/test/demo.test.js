@@ -13,6 +13,7 @@ const { DemoController } = require('../controller')
 const { policyCommand } = require('../duel')
 const match = require('../one_v_one')
 const show = require('../show')
+const world = require('../world_duel')
 
 const CONFIG = { host: '127.0.0.1', port: 25566, version: '1.21.11', owner: null, bots: ['Agent1'], fighter_run: 'weights/fighter' }
 const STAGE = { x: 10, y: -60, z: 20 }
@@ -98,6 +99,17 @@ test('settings: the player comes from the environment, and the fighter path is a
   assert.equal(loadSettings({}, { ...CONFIG, owner: 'FromConfig' }).player, 'FromConfig')
 })
 
+test('settings: the 1v1 brings the aggressive fighter unless told otherwise', () => {
+  const load = env => loadSettings({ DEMO_PLAYER: 'Viewer', ...env }, CONFIG)
+  const aggressive = path.resolve(__dirname, '..', 'aggressive_fighter', 'duel.js')
+  assert.equal(load({}).duelModule, aggressive)
+  assert.ok(fs.existsSync(aggressive))
+  assert.equal(load({ DEMO_DUEL: 'plain' }).duelModule, null)
+  assert.equal(load({ DEMO_DUEL: '/f/own_duel.js' }).duelModule, path.resolve('/f/own_duel.js'))
+  assert.equal(load({ DEMO_FIGHTER_RUN: '/f/g05-04' }).fighterLabel, '', 'a run folder does not name the aggressive fighter')
+  assert.equal(load({ DEMO_FIGHTER_RUN: '/f/g05-04', DEMO_DUEL: 'plain' }).fighterLabel, 'g05-04')
+})
+
 test('settings: refuses a remote server, bad names, a bad stage and name clashes', () => {
   assert.throws(() => loadSettings({ DEMO_PLAYER: 'Viewer' }, { ...CONFIG, host: 'example.invalid' }), /this machine/)
   assert.throws(() => loadSettings({ DEMO_PLAYER: 'no spaces' }, CONFIG), /Minecraft name/)
@@ -107,9 +119,12 @@ test('settings: refuses a remote server, bad names, a bad stage and name clashes
 })
 
 test('settings: names the fighter files that are missing', () => {
-  const s = loadSettings({ DEMO_PLAYER: 'Viewer', DEMO_FIGHTER_CLIENT: '/f/fighter.js', DEMO_POLICY: '/f/p.py', DEMO_FIGHTER_RUN: '/f/run' }, CONFIG)
+  const s = loadSettings({ DEMO_PLAYER: 'Viewer', DEMO_DUEL: 'plain', DEMO_FIGHTER_CLIENT: '/f/fighter.js', DEMO_POLICY: '/f/p.py', DEMO_FIGHTER_RUN: '/f/run' }, CONFIG)
   assert.deepEqual(missingFighterFiles(s, () => true), [])
-  assert.deepEqual(missingFighterFiles(s, f => f !== '/f/run' && f !== '/f/fair_health.js'), ['/f/fair_health.js', '/f/run'])
+  // the settings resolve every path, so the expected ones are resolved the same way and the test holds on any separator
+  const run = path.resolve('/f/run')
+  const health = path.join(path.dirname(path.resolve('/f/fighter.js')), 'fair_health.js')
+  assert.deepEqual(missingFighterFiles(s, f => f !== run && f !== health), [health, run])
 })
 
 test('settings: the agent network follows the fighter unless set, and a folder without one is caught', () => {
@@ -132,7 +147,6 @@ test('words: every command, and everything else is left alone', () => {
   assert.deepEqual(parseDemoCommand('!start'), { name: 'reset' })
   assert.deepEqual(parseDemoCommand('!reset'), { name: 'reset' })
   assert.deepEqual(parseDemoCommand('!1v1'), { name: 'duel' })
-  assert.deepEqual(parseDemoCommand('!EVIL'), { name: 'evil' })
   assert.deepEqual(parseDemoCommand('!stop'), { name: 'stop' })
   assert.deepEqual(parseDemoCommand('!help'), { name: 'help' })
   assert.deepEqual(parseDemoCommand('!mob'), { name: 'mob', kind: 'zombie' })
@@ -140,11 +154,14 @@ test('words: every command, and everything else is left alone', () => {
   assert.deepEqual(parseDemoCommand('!animal sheep'), { name: 'animal', kind: 'sheep' })
   assert.match(parseDemoCommand('!mob spider').error, /zombie/)
   assert.match(parseDemoCommand('!animal zombie').error, /cow/)
-  assert.ok(parseDemoCommand('!evil now').error)
+  assert.ok(parseDemoCommand('!stop now').error)
   assert.equal(parseDemoCommand('!status'), null)
   assert.equal(parseDemoCommand('make me a diamond pickaxe'), null)
-  for (const word of ['!reset', '!start', '!1v1', '!evil', '!mob', '!animal', '!stop', '!help']) {
+  for (const word of ['!reset', '!start', '!1v1', '!mob', '!animal', '!stop', '!help', '!stance', '!spare', '!unspare', '!nightvision', '!haste', '!giveme', '!escort', '!goto', '!sethome', '!home', '!patrol', '!retreat', '!bag', '!equip', '!drop', '!store', '!take', '!light']) {
     assert.ok(HELP_LINES.some(l => l.includes(word)), word)
+  }
+  for (const line of ['!stance defend', '!spare Someone', '!unspare Someone', '!nightvision off', '!giveme bread 2', '!escort off', '!goto 1 2 3', '!sethome', '!home', '!patrol 8', '!retreat 6', '!bag', '!equip shield', '!drop bread', '!store', '!take bread', '!light 4']) {
+    assert.equal(parseDemoCommand(line), null, `${line} goes on to the agents`)
   }
 })
 
@@ -176,9 +193,6 @@ test('scene: the base has walls, a bed, a chest and a furnace, and the invasion 
   assert.equal(base.filter(c => c.includes('red_bed')).length, 2)
   assert.ok(base.some(c => c.includes(' chest[')))
   assert.ok(base.some(c => c.includes(' furnace[')))
-  const inv = [...scene.creeperCommands(STAGE), ...scene.zombieCommands(STAGE)]
-  assert.equal(inv.filter(c => c.startsWith('summon minecraft:creeper')).length, 1)
-  assert.equal(inv.filter(c => c.startsWith('summon minecraft:zombie')).length, 3)
 })
 
 test('scene: a spot for a mob is two free blocks on solid ground', () => {
@@ -211,7 +225,7 @@ test('scene: the fight kit is the full kit in the fighter\'s slots', () => {
 
 test('controller: only the demo player is obeyed', async () => {
   const { c, rcon, agents } = rig()
-  assert.equal(await c.handle('!evil', 'Stranger'), true)
+  assert.equal(await c.handle('!reset', 'Stranger'), true)
   assert.equal(await c.handle('make me a diamond pickaxe', 'Stranger'), true)
   assert.equal(rcon.sent.length, 0)
   assert.equal(agents.tasks.length, 0)
@@ -287,43 +301,9 @@ test('controller: !mob and !animal summon by the agent', async () => {
   assert.ok(rcon.has('summon minecraft:pig'))
 })
 
-test('controller: evil with the director builds the base, spawns, and hands the mobs over', async () => {
-  const { c, rcon, timers } = rig({ replies: { 'director status': 'director: idle', 'execute if entity': 'Test passed' } })
-  await c.handle('!evil', 'Viewer')
-  assert.equal(c.state, 'evil')
-  assert.ok(rcon.index('red_bed') < rcon.index('summon minecraft:creeper'))
-  assert.ok(rcon.index('summon minecraft:zombie') < rcon.index('director start Viewer'))
-  assert.ok(rcon.has('gamemode survival Viewer'))
-  assert.ok(rcon.has('gamerule mob_griefing true'))
-  assert.ok(!rcon.has('{ignited:1b}'))
-  await timers.fire(40000)
-  assert.ok(rcon.has('{ignited:1b}'))
-  await c.handle('!reset', 'Viewer')
-  assert.ok(rcon.has('director stop'))
-  assert.equal(c.baseIntact, true)
-})
-
-test('controller: evil without the director lights the creeper at the wall', async () => {
-  const { c, rcon, timers } = rig({ replies: { 'director status': 'Unknown command', 'execute if entity': 'Test passed' } })
-  await c.handle('!evil', 'Viewer')
-  assert.ok(!rcon.has('director start'))
-  assert.ok(!rcon.has('summon minecraft:zombie'))
-  await timers.fire(3000)
-  assert.ok(rcon.has('{ignited:1b}'))
-  assert.ok(rcon.index('{ignited:1b}') < rcon.index('summon minecraft:zombie'))
-  assert.equal(rcon.sent.filter(s => s.startsWith('summon minecraft:zombie')).length, 3)
-})
-
-test('controller: no creeper left, nothing to light', async () => {
-  const { c, rcon, timers } = rig({ replies: { 'director status': 'director: idle', 'execute if entity': 'Test failed' } })
-  await c.handle('!evil', 'Viewer')
-  await timers.fire(40000)
-  assert.ok(!rcon.has('{ignited:1b}'))
-})
-
-// Starts a 1v1 up to the point where the fight is on. The deaths come from the box, so a test can change them
+// Starts the match server's arena fight up to the point where the fight is on. The deaths come from the box, so a test can change them
 async function startDuel (r, deaths) {
-  const pending = r.c.handle('!1v1', 'Viewer')
+  const pending = r.c.enqueue(() => r.c.duel())
   await new Promise(resolve => setImmediate(resolve))
   for (let i = 0; i < 40 && !r.duelOptions.length; i++) await new Promise(resolve => setImmediate(resolve))
   for (let i = 0; i < 10 && !r.child.listenerCount('ready'); i++) await new Promise(resolve => setImmediate(resolve))
@@ -386,7 +366,7 @@ test('controller: 1v1 won by the player, and a fight that runs out of time', asy
 
 test('controller: a fighter that dies at load ends the fight cleanly', async () => {
   const r = duelRig()
-  const pending = r.c.handle('!1v1', 'Viewer')
+  const pending = r.c.enqueue(() => r.c.duel())
   for (let i = 0; i < 60 && !r.child.listenerCount('ready'); i++) await new Promise(resolve => setImmediate(resolve))
   r.child.emit('exit', 1)
   await pending
@@ -468,7 +448,8 @@ test('duel: the real process loads the client and a policy, then exits when the 
     const t = setTimeout(() => { child.stop(); resolve('timeout') }, 25000)
     child.once('exit', c => { clearTimeout(t); resolve(c) })
   })
-  fs.rmSync(dir, { recursive: true, force: true })
+  // the stub policy can outlive the duel process for a moment, and Windows refuses to remove a folder in use
+  fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   assert.equal(ready, false)
   assert.equal(code, 3)
 })
@@ -569,7 +550,7 @@ test('every command the demo sends fits the game\'s command tree', async () => {
   const lines = new Set()
   const noteAll = r => r.rcon.sent.forEach(c => lines.add(c))
 
-  const a = rig({ replies: { 'director status': 'Unknown command', 'execute if entity': 'Test passed' } })
+  const a = rig({ replies: { 'execute if entity': 'Test passed' } })
   a.c.hostile = scene.hostileToRemove('1.21.11')
   await a.c.begin(STAGE)
   await a.c.purge()
@@ -582,8 +563,6 @@ test('every command the demo sends fits the game\'s command tree', async () => {
   await a.c.handle('!unfollow', 'Viewer')
   await a.c.playerHome()
   await a.c.taskEnded('done')
-  await a.c.handle('!evil', 'Viewer')
-  await a.timers.fire(3000)
   await a.c.handle('!reset', 'Viewer')
   await a.c.handle('!stop', 'Viewer')
   a.c.close()
@@ -595,12 +574,18 @@ test('every command the demo sends fits the game\'s command tree', async () => {
   await d.c.duelTick(d.c.duelRun)
   await d.c.queue
   noteAll(d)
+  for (const list of [world.saveCommands('Agent1'), world.restoreCommands('Agent1'), world.gearCommands('Viewer'), world.agentKitCommands('Agent1')]) {
+    list.forEach(c => lines.add(c))
+  }
+  for (const c of ['setblock 0 319 0 minecraft:barrel keep', 'execute if block 0 319 0 minecraft:barrel', 'setblock 0 319 0 air', 'forceload query 0 0',
+    'forceload add 0 0', 'forceload remove 0 0', `data get storage ${world.STORE}`, `data remove storage ${world.STORE}`,
+    `data modify storage ${world.STORE} set value '{"bag":true}'`, 'data get entity Viewer playerGameType']) lines.add(c)
 
   let checked = 0
   const bad = []
   for (const line of lines) {
-    const words = splitCommand(line)
-    if (words[0] === 'director') continue
+    // the data package has no execute ... items yet, so what runs after it is what gets checked
+    const words = splitCommand(line.match(/^execute unless items entity \S+ \S+ \S+ run (.+)$/)?.[1] ?? line)
     // the data package still lists the older uuid form of this one command
     if (/^attribute \S+ minecraft:\S+ modifier add demo:countdown_hold -1 add_multiplied_total$/.test(line)) continue
     if (words[0] === 'gamerule') {

@@ -91,20 +91,6 @@ test('the opening is one door wide, and the rest of the wall stays cobblestone',
   assert.equal(L.opening.from.x, L.door.lower.x)
 })
 
-test('!evil puts the door back shut and never walls it over or cuts a gap', () => {
-  const seal = scene.sealCommands(STAGE)
-  assert.ok(seal.some(c => c.includes('iron_door[') && c.includes('half=lower') && c.includes('open=false')))
-  assert.ok(seal.some(c => c.includes('iron_door[') && c.includes('half=upper')))
-  assert.ok(!seal.some(c => c.endsWith('cobblestone') || c.endsWith(' air')))
-})
-
-test('the raid plan cannot aim the creeper at the wall with the door', () => {
-  const { checkPlan } = require('../evil_plan')
-  const plan = wall => JSON.stringify({ wall, approach: 'center', zombies: 'breach', line: 'x' })
-  assert.equal(checkPlan(plan('south')), null)
-  for (const wall of ['north', 'east', 'west']) assert.equal(checkPlan(plan(wall)).wall, wall)
-})
-
 test('sides: the door cell counts as inside until past the panel, a roof or a mine is outside', () => {
   assert.equal(sideOf(STAGE, mid(L.hand)), 'in')
   assert.equal(sideOf(STAGE, mid(L.door.inside)), 'in')
@@ -372,7 +358,7 @@ test('a door that will not open leaves its lever off', async () => {
 })
 
 test('every rebuild sets the levers off, and before the door so a lever left on cannot hold it open', () => {
-  for (const list of [scene.doorCommands(STAGE), scene.sealCommands(STAGE), scene.baseCommands(STAGE)]) {
+  for (const list of [scene.doorCommands(STAGE), scene.baseCommands(STAGE)]) {
     const levers = list.filter(c => / lever\[/.test(c))
     assert.equal(levers.length, 2)
     assert.ok(levers.every(c => c.endsWith('powered=false]')))

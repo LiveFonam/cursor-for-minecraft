@@ -19,7 +19,8 @@ const mineflayer = require('mineflayer')
 const { pathfinder, Movements } = require('mineflayer-pathfinder')
 const { Rcon } = require('../rcon')
 const { Vec3 } = require('vec3')
-const { parseChatLine, chatSender, helpText, parseMessage, formatCommand, SOLO } = require('./commands')
+const { parseChatLine, chatSender, helpText, parseMessage, formatCommand, itemsNamed, bagLine, SOLO } = require('./commands')
+const { Stance } = require('./stance')
 const { aOrAn } = require('./skills/crafter_plan')
 const bp = require('./skills/blueprint')
 const { withCrop } = require('./skills/farm')
@@ -28,7 +29,7 @@ const { Friends, Blackboard, guardAttacks } = require('./targets')
 const { guardDigging } = require('./hazards')
 const { guardHazards } = require('./skills/move')
 const { DeathRecorder } = require('./death_log')
-const { makeModes } = require('./behaviors')
+const { makeModes, inFight } = require('./behaviors')
 const { FightSkill, ensureKit, stopFight } = require('./skills/fight')
 const { PolicyClient } = require('./skills/policy')
 const { Human } = require('./skills/human')
@@ -58,7 +59,8 @@ const GOAL_TOOL_REPLANS = 2  // a pickaxe or the finished item lost on the way (
 // A step that ended early for a reason a new plan can get past, sharing that budget. A full bag or an unknown kind stays
 // the same whatever it plans, and a job another order replaced is not its to resume
 const WORTH_REPLANNING = { gather: new Set(['short', 'none', 'stuck', 'food', 'error']), craft: new Set(['error']) }
-const JOB_COMMANDS = new Set(['kill', 'mine', 'gather', 'come', 'give', 'build', 'expand', 'explore', 'design', 'craft', ...GOAL_STEPS])
+const ERRAND_COMMANDS = ['goto', 'home', 'giveme', 'equip', 'drop', 'store', 'take', 'light']
+const JOB_COMMANDS = new Set(['kill', 'mine', 'gather', 'come', 'give', 'build', 'expand', 'explore', 'design', 'craft', ...ERRAND_COMMANDS, ...GOAL_STEPS])
 // one shot jobs: starting one ends the others (the farm keeps going underneath, follow comes back after)
 const ONE_SHOT = ['build', 'mine', 'explore', 'gather']
 // a plan step of these that does not end with 'done' stops the plan: the steps after it count on it
@@ -69,13 +71,24 @@ const bagOf = bot => {
   for (const i of bot.inventory.items()) m.set(i.name, (m.get(i.name) || 0) + i.count)
   return m
 }
-// commands that only answer or set chat options: they leave a running plan alone
-const INFO = new Set(['help', 'status', 'doing', 'danger', 'plan', 'blueprints', 'human', 'quiet', 'verbose'])
+// one setting for all the agents, applied once however many bots were asked
+const SHARED_ORDERS = new Set(['stance', 'spare', 'unspare', 'nightvision', 'haste'])
+// commands that only answer or change a setting: they leave a running plan alone
+const INFO = new Set(['help', 'status', 'doing', 'danger', 'plan', 'blueprints', 'human', 'quiet', 'verbose', 'bag', 'sethome', 'retreat', ...SHARED_ORDERS])
 // commands that do not end a !stay
-const STAY_KEEPS = new Set(['stay', 'help', 'status', 'doing', 'danger', 'plan', 'human', 'quiet', 'verbose', 'blueprints'])
+const STAY_KEEPS = new Set(['stay', 'help', 'status', 'doing', 'danger', 'plan', 'human', 'quiet', 'verbose', 'blueprints', 'bag', 'sethome', 'retreat', 'equip', 'drop', ...SHARED_ORDERS])
+// commands that say how they went themselves
+const SPEAK_FOR_THEMSELVES = new Set([...SHARED_ORDERS, ...ERRAND_COMMANDS, 'bag', 'sethome', 'retreat', 'escort', 'patrol'])
+// effects the console keeps on every agent, given again after a death or a reset
+const EFFECTS = {
+  nightvision: { id: 'minecraft:night_vision', level: 0, label: 'Night vision' },
+  haste: { id: 'minecraft:haste', level: 1, label: 'Haste' }
+}
 const CUSTOM_BLUEPRINTS = path.join(ROOT, 'server-agents', 'blueprints')
 const BUILDS_FILE = path.join(ROOT, 'server-agents', 'agents-builds.json')
 const RECONNECT_MS = 5000
+const SUSPEND_WAIT_MS = 5000  // how long a suspended bot gets to leave the server
+const RESUME_TRIES = 3        // the server can refuse a join right after a leave
 
 function stamp () {
   const d = new Date()
@@ -156,6 +169,31 @@ class Builds {
   }
 }
 const dist = (a, p) => Math.hypot(a[0] - p.x, a[1] - p.y, a[2] - p.z)
+
+// Each bot's !sethome per world and dimension, kept next to the builds of the same world
+class Homes {
+  constructor (file) {
+    this.file = file
+    this.spots = {}
+    try { this.spots = JSON.parse(fs.readFileSync(file, 'utf8')) || {} } catch {}
+  }
+
+  get (world, dimension, bot) { return this.spots[world]?.[dimension]?.[bot] || null }
+
+  set (world, dimension, bot, p) {
+    const w = this.spots[world] || (this.spots[world] = {})
+    const d = w[dimension] || (w[dimension] = {})
+    d[bot] = { x: Math.floor(p.x), y: Math.floor(p.y), z: Math.floor(p.z) }
+    try {
+      fs.mkdirSync(path.dirname(this.file), { recursive: true })
+      fs.writeFileSync(this.file, JSON.stringify(this.spots, null, 2))
+    } catch (err) {
+      log(`homes: ${err.message}`)
+    }
+    return d[bot]
+  }
+}
+const dimensionOf = bot => String(bot.game?.dimension || 'overworld').replace(/^minecraft:/, '')
 // a step for chat: the wooden axe is a plan step with no command of its own to type
 const stepLabel = c => c.name === 'axe' ? 'craft wooden axe to keep' : formatCommand('all', c)
 
@@ -177,6 +215,14 @@ class Agents {
     this.names = opts.names
     // the real owner stays a friend while a test owner gives the orders
     this.friends = new Friends(this.owner, this.names, [CONFIG.owner, ...CONFIG.friends].filter(Boolean))
+    this.stance = new Stance(this.friends)
+    this.effects = new Set()  // the EFFECTS that are on
+    this.homes = new Homes(path.join(path.dirname(opts.builds || BUILDS_FILE), 'agents-homes.json'))
+    this.sharedDone = new WeakSet()  // shared orders already run, by command
+    this.bots = new Map()       // bot name to its current connection
+    this.suspended = new Set()  // names taken off the server on purpose: no auto rejoin
+    this.resuming = new Map()   // name to the resume in progress
+    this.reconnectMs = RECONNECT_MS
     this.metricsFile = opts.metrics || null
     this.miner = opts.miner || 'branch'
     this.builds = new Builds(opts.builds || BUILDS_FILE)
@@ -239,16 +285,13 @@ class Agents {
         auth: 'offline',
         checkTimeoutInterval: 60000
       })
+      this.bots.set(name, bot)
       bot.setMaxListeners(50)
       bot.loadPlugin(pathfinder)
       let spawned = false
       bot.once('spawn', () => {
         spawned = true
-        require('../mineflayer_fixes').applyMineflayerFixes(bot)  // real sprint actions and knockback
-        installMotion(bot)  // smooth camera, jumps and paths, off during a fight
-        require('./skills/mine').keepToolsForTheirBlocks(bot)  // no pickaxe on dirt
-        this.setupBot(bot)
-        installBlastTrace(bot, () => this.ctxs.get(name), log)  // what it does after an explosion next to it
+        this.prepareBot(bot, name)
         log(`${name} joined`)
         resolve(bot)
       })
@@ -267,21 +310,91 @@ class Agents {
           ctx.alive = false
           ctx.fight?.stop()
         }
+        if (this.bots.get(name) === bot) this.bots.delete(name)
         if (!spawned) resolve(null)
         if (this.closing) return
+        if (this.suspended.has(name)) {
+          log(`${name} left (suspended), not rejoining`)
+          return
+        }
         if (duplicate) {
           log(`${name} is logged in somewhere else, not rejoining`)
           return
         }
-        log(`${name} left (${reason}), joining again in ${RECONNECT_MS / 1000} s`)
-        setTimeout(() => this.connect(name), RECONNECT_MS)
+        log(`${name} left (${reason}), joining again in ${this.reconnectMs / 1000} s`)
+        setTimeout(() => { if (!this.suspended.has(name)) this.connect(name) }, this.reconnectMs)
       })
     })
   }
 
+  // Everything a bot gets once it has spawned
+  prepareBot (bot, name) {
+    require('../mineflayer_fixes').applyMineflayerFixes(bot)  // real sprint actions and knockback
+    installMotion(bot)  // smooth camera, jumps and paths, off during a fight
+    require('./skills/mine').keepToolsForTheirBlocks(bot)  // no pickaxe on dirt
+    this.setupBot(bot)
+    installBlastTrace(bot, () => this.ctxs.get(name), log)  // what it does after an explosion next to it
+  }
+
+  // Takes a bot off the server with no rejoin, until resumeBot. The stance, spared players, effects and homes live on
+  // this object, so they are all still there after. Resolves once it has left
+  async suspendBot (name) {
+    this.suspended.add(name)
+    this.resuming.delete(name)
+    const bot = this.bots.get(name)
+    if (!bot) return
+    const ctx = this.ctxs.get(name)
+    if (ctx?.bot === bot && ctx.alive) {
+      try { ctx.manager.stopNow() } catch (err) { log(`${name} stop: ${err.message}`) }
+    }
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(`${name} did not leave the server`)), SUSPEND_WAIT_MS)
+      bot.once('end', () => {
+        clearTimeout(timer)
+        resolve()
+      })
+      try { bot.quit('suspended') } catch (err) {
+        clearTimeout(timer)
+        reject(err)
+      }
+    })
+  }
+
+  // Brings a suspended bot back. Resolves with the bot once it has spawned and setupBot has run. It stays marked while
+  // it tries, so a refused join is tried again here and not also by the end handler
+  async resumeBot (name) {
+    const live = this.bots.get(name)
+    if (live && this.ctxs.get(name)?.bot === live && this.ctxs.get(name).alive) {
+      this.suspended.delete(name)
+      return live
+    }
+    const token = {}
+    this.resuming.set(name, token)
+    for (let i = 0; i < RESUME_TRIES; i++) {
+      if (i) await new Promise(resolve => setTimeout(resolve, this.reconnectMs))
+      if (this.resuming.get(name) !== token) throw new Error(`${name} was suspended again`)
+      const bot = await this.connect(name)
+      if (this.resuming.get(name) !== token) {
+        if (bot) bot.quit('suspended')
+        throw new Error(`${name} was suspended again`)
+      }
+      if (bot) {
+        this.resuming.delete(name)
+        this.suspended.delete(name)
+        return bot
+      }
+    }
+    this.resuming.delete(name)
+    this.suspended.delete(name)
+    setTimeout(() => { if (!this.suspended.has(name) && !this.bots.has(name)) this.connect(name) }, this.reconnectMs)
+    throw new Error(`${name} could not rejoin after ${RESUME_TRIES} tries, still trying`)
+  }
+
   setupBot (bot) {
     guardAttacks(bot, this.friends, log)
-    const ctx = { bot, agents: this, alive: true, seq: 0, pickaxes: null, lastPos: null }
+    this.stance?.endEscort(bot.username)  // the escort was an order of its last connection
+    const old = this.ctxs.get(bot.username)
+    const ctx = { bot, agents: this, alive: true, seq: 0, pickaxes: null, lastPos: null, retreatAt: old?.retreatAt ?? null }
     bot.trail = []  // the cells of its own tunnel, for backing out of water
     bot._oreMarks = this.oreMarks
     if (!this.tunnelMaps.has(bot.username)) this.tunnelMaps.set(bot.username, new TunnelMap())
@@ -298,7 +411,8 @@ class Agents {
       status: () => ctx.manager?.status(),
       job: () => ctx.manager?.active?.name
     })
-    ctx.manager.hooks.holdControl =(active, chosen) => holdForDig(bot, chosen?.name, { fireOnly: ctx.danger.report?.escape?.kind === 'fire' })
+    // the stance is a fight like defend, for how long a dig may hold it up
+    ctx.manager.hooks.holdControl = (active, chosen) => holdForDig(bot, chosen?.name === 'stance' ? 'defend' : chosen?.name, { fireOnly: ctx.danger.report?.escape?.kind === 'fire' })
     addGoalStepMode(ctx)
     bot.agentsChests = chestView(this.chests, bot, () => this.worldId, CONTAINERS)
     this.ctxs.set(bot.username, ctx)
@@ -329,6 +443,100 @@ class Agents {
       bot.trail = []
       ctx.danger.reset()  // what it knew about the mobs around it was about the old life
     })
+    // the damage packet says when no entity caused a hit (a fall, fire, hunger), so nobody standing close gets the blame
+    let noCause = false
+    bot._client?.prependListener?.('damage_event', p => { noCause = p.sourceCauseId === 0 })
+    bot.on('entityHurt', (victim, source) => {
+      const environment = noCause
+      noCause = false
+      if (victim && !environment) this.stance?.noteHurt(victim, bot.entities, source)
+    })
+    bot.on('spawn', () => { this.reapplyEffects([bot.username]) })  // a death clears them
+    this.reapplyEffects([bot.username])
+  }
+
+  async sendEffect (name, bots, on) {
+    const fx = EFFECTS[name]
+    let ok = true
+    for (const bot of bots) {
+      try {
+        await this.rcon.send(on ? `effect give ${bot} ${fx.id} infinite ${fx.level} true` : `effect clear ${bot} ${fx.id}`)
+      } catch (err) {
+        log(`${bot} ${name}: ${err.message}`)
+        ok = false
+      }
+    }
+    return ok
+  }
+
+  // The effects that are on, given again after a death or a reset cleared them
+  async reapplyEffects (bots = this.names) {
+    if (!this.rcon || !this.effects) return
+    for (const name of this.effects) await this.sendEffect(name, bots, true)
+  }
+
+  async setEffect (name, on) {
+    const fx = EFFECTS[name]
+    if (!this.rcon) {
+      this.announce(`No console access, so I can't change ${fx.label.toLowerCase()}`)
+      return
+    }
+    if (on) this.effects.add(name)
+    else this.effects.delete(name)
+    const ok = await this.sendEffect(name, this.names, on)
+    this.announce(ok ? `${fx.label} ${on ? 'on' : 'off'} for all agents` : `The console did not take the ${fx.label.toLowerCase()} command`)
+  }
+
+  // !stance, !spare, !unspare, !nightvision, !haste: one setting for all the agents, so one run and one line per order
+  sharedOrder (command) {
+    if (this.sharedDone.has(command)) return null
+    this.sharedDone.add(command)
+    const a = command.args
+    switch (command.name) {
+      case 'stance': {
+        if (a.stance) this.stance.set(a.stance, a.radius ?? null)
+        const orders = ['kill', 'guard'].filter(n => [...this.ctxs.values()].some(c => c.alive && c.manager.get(n).on))
+        const still = a.stance && !this.stance.fightsPlayers && orders.length ? `. My !${orders[0]} order is still on, !stop ends it` : ''
+        this.announce(`${this.stance.describe()}${still}`)
+        return null
+      }
+      case 'spare': {
+        if (!a.player) {
+          const list = this.stance.sparedNames()
+          this.announce(list.length ? `Spared: ${list.join(', ')}` : 'Nobody is spared')
+          return null
+        }
+        const r = this.stance.spare(a.player)
+        this.announce(r === 'spared' ? `${a.player} is spared, no agent will hit them` : `${a.player} is already a friend`)
+        return null
+      }
+      case 'unspare': {
+        if (!a.player) {
+          const list = this.stance.sparedNames()
+          this.announce(list.length ? `Spared: ${list.join(', ')}` : 'Nobody is spared')
+          return null
+        }
+        const r = this.stance.unspare(a.player)
+        this.announce({
+          removed: `${a.player} is no longer spared`,
+          escorted: `${a.player} is being escorted and stays safe until that ends`,
+          fixed: `${a.player} is always a friend`,
+          not: `${a.player} was not spared`
+        }[r])
+        return null
+      }
+      default:
+        return this.setEffect(command.name, a.on ?? !this.effects.has(command.name))
+    }
+  }
+
+  // One small job for one bot (ErrandMode in behaviors.js). Nothing leaves its bag in the middle of a fight
+  errand (ctx, params) {
+    if (['giveme', 'drop', 'store'].includes(params.what) && inFight(ctx)) {
+      this.say(ctx.bot, `I'm in a fight, so I won't ${params.what === 'giveme' ? 'hand over' : params.what} anything right now`)
+      return null
+    }
+    return ctx.manager.setOn('errand', params)
   }
 
   // One chat line whose sender the packet has confirmed (chatSender in commands.js), as the server sends it
@@ -775,6 +983,11 @@ class Agents {
 
   // The bot that takes a one bot job: one with nothing to do, else the first
   pickSolo (ctxs, command = null) {
+    // the item a bot is asked to hand over comes from a bot that has it
+    if (command?.name === 'giveme') {
+      const holder = ctxs.find(c => itemsNamed(c.bot.inventory.items(), command.args.item).length)
+      if (holder) return holder
+    }
     // a craft request goes to the bot already making that item for that player (so it is not made twice), then to
     // one with a craft job (it queues there)
     if (command?.name === 'craft') {
@@ -794,11 +1007,13 @@ class Agents {
   execute (ctx, command) {
     const m = ctx.manager
     const a = command.args
+    // a typed !take names an item, the goal planner's own take step names a chest
+    const goalStep = GOAL_STEPS.has(command.name) && !(command.name === 'take' && a.item)
     // !stay keeps the bot where it is (no food runs) until the next order that moves it
     if (!STAY_KEEPS.has(command.name)) ctx.staying = false
     // any new order ends a goal's chest, ask or hand step (the plan's own next step finds it already over)
-    if (!INFO.has(command.name) && !GOAL_STEPS.has(command.name) && m.byName.has('goalstep')) m.setOff('goalstep', 'replaced')
-    if (GOAL_STEPS.has(command.name)) {
+    if (!INFO.has(command.name) && !goalStep && m.byName.has('goalstep')) m.setOff('goalstep', 'replaced')
+    if (goalStep) {
       addGoalStepMode(ctx)
       return m.setOn('goalstep', { step: command.name, ...a })
     }
@@ -812,16 +1027,17 @@ class Agents {
         for (const n of ['mine', 'come', 'give', 'follow']) m.setOff(n)
         return m.setOn('kill', { radius: a.radius, target: a.target })
       case 'guard':
+        m.setOff('patrol')
         return m.setOn('guard', { radius: a.radius })
       case 'come':
         m.setOff('follow')
         return m.setOn('come', {})
       case 'follow':
-        m.setOff('come')
+        for (const n of ['come', 'escort', 'patrol']) m.setOff(n)
         return m.setOn('follow', {})
       case 'stay':
         ctx.staying = true
-        for (const n of ['follow', 'come', 'mine', 'gather', 'give', 'build', 'farm', 'explore']) m.setOff(n)
+        for (const n of ['follow', 'come', 'errand', 'escort', 'patrol', 'mine', 'gather', 'give', 'build', 'farm', 'explore']) m.setOff(n)
         ctx.bot.pathfinder.setGoal(null)
         ctx.bot.clearControlStates()
         return null
@@ -916,6 +1132,59 @@ class Agents {
         return null
       case 'quiet': case 'verbose':
         return null  // for all agents, set once in onOwnerMessage
+      case 'stance': case 'spare': case 'unspare': case 'nightvision': case 'haste':
+        return this.sharedOrder(command)
+      case 'bag': {
+        const s = ctx.bot.inventory.slots || []
+        this.say(ctx.bot, bagLine([...ctx.bot.inventory.items(), s[5], s[6], s[7], s[8], s[45]]))
+        return null
+      }
+      case 'sethome': {
+        const p = this.homes.set(this.worldId, dimensionOf(ctx.bot), ctx.bot.username, ctx.bot.entity.position)
+        this.say(ctx.bot, `Home set at ${p.x} ${p.y} ${p.z}`)
+        return null
+      }
+      case 'home': {
+        const p = this.homes.get(this.worldId, dimensionOf(ctx.bot), ctx.bot.username)
+        if (!p) { this.say(ctx.bot, 'I have no home in this dimension, !sethome makes one'); return null }
+        this.say(ctx.bot, `Going home to ${p.x} ${p.y} ${p.z}`)
+        return this.errand(ctx, { what: 'walk', ...p, label: 'walking home', arrive: 'Home' })
+      }
+      case 'goto':
+        this.say(ctx.bot, `Going to ${a.x} ${a.y} ${a.z}`)
+        return this.errand(ctx, { what: 'walk', x: a.x, y: a.y, z: a.z, label: `walking to ${a.x} ${a.y} ${a.z}`, arrive: `At ${a.x} ${a.y} ${a.z}` })
+      case 'giveme': case 'drop': case 'take':
+        return this.errand(ctx, { what: command.name, item: a.item, count: a.count, label: `${{ giveme: 'handing over', drop: 'dropping', take: 'taking' }[command.name]} ${a.item.replace(/_/g, ' ')}` })
+      case 'equip': case 'store':
+        return this.errand(ctx, { what: command.name, item: a.item, label: `${command.name === 'equip' ? 'equipping' : 'storing'} ${(a.item || 'items').replace(/_/g, ' ')}` })
+      case 'light':
+        return this.errand(ctx, { what: 'light', radius: a.radius, label: `placing torches within ${a.radius}` })
+      case 'escort': {
+        if (a.off) {
+          m.setOff('escort')
+          this.say(ctx.bot, 'Escort over')
+          return null
+        }
+        if (a.player.toLowerCase() === ctx.bot.username.toLowerCase()) {
+          this.say(ctx.bot, 'I can\'t escort myself')
+          return null
+        }
+        for (const n of ['follow', 'patrol']) m.setOff(n)
+        m.setOn('escort', { player: a.player })
+        const seen = Object.values(ctx.bot.players || {}).some(p => p.entity && p.username?.toLowerCase() === a.player.toLowerCase())
+        const passive = !this.stance.fightsPlayers ? `. My stance is ${this.stance.mode}, so I ${this.stance.fightsMobs ? 'only fight mobs' : 'will not fight'} for them` : ''
+        this.say(ctx.bot, `Escorting ${a.player}${seen ? '' : ', I can\'t see them yet'}${passive}`.slice(0, 250))
+        return null
+      }
+      case 'patrol':
+        for (const n of ['follow', 'guard', 'escort']) m.setOff(n)
+        m.setOn('patrol', { radius: a.radius })
+        this.say(ctx.bot, `Patrolling within ${a.radius} of this spot, !stop ends it`)
+        return null
+      case 'retreat':
+        ctx.retreatAt = a.health
+        this.say(ctx.bot, a.health === null ? 'No retreat limit now' : `I'll back off from a fight at ${a.health} health or less`)
+        return null
     }
     return null
   }
@@ -967,7 +1236,7 @@ class Agents {
   }
 
   acknowledge (ctxs, command) {
-    if (command.name === 'help' || command.name === 'status' || command.name === 'doing' || command.name === 'danger' || command.name === 'plan' || command.name === 'blueprints' || command.name === 'craft' || command.name === 'get') return  // those speak for themselves
+    if (command.name === 'help' || command.name === 'status' || command.name === 'doing' || command.name === 'danger' || command.name === 'plan' || command.name === 'blueprints' || command.name === 'craft' || command.name === 'get' || SPEAK_FOR_THEMSELVES.has(command.name)) return  // those speak for themselves
     const who = ctxs.length === this.names.length && ctxs.length > 1 ? 'Agents' : ctxs.map(c => c.bot.username).join(', ')
     const a = command.args
     const text = {
@@ -1024,4 +1293,4 @@ if (require.main === module) {
   })
 }
 
-module.exports = { Agents, Builds, agentsRconSettings }
+module.exports = { Agents, Builds, Homes, agentsRconSettings }

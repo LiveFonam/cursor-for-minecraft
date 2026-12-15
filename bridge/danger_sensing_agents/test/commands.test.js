@@ -164,11 +164,11 @@ test('the translator knows the blueprints and when to design a new one', () => {
 
 test('an order counts only from the player the chat packet names, whatever the line looks like', () => {
   const OWNER = '11111111-1111-3111-8111-111111111111'
-  const EVIL = '22222222-2222-3222-8222-222222222222'
+  const FAKE = '22222222-2222-3222-8222-222222222222'
   const PAL = '33333333-3333-3333-8333-333333333333'
   const players = {
     OwnerPlayer: { username: 'OwnerPlayer', uuid: OWNER },
-    Evil: { username: 'Evil', uuid: EVIL },
+    Fake: { username: 'Fake', uuid: FAKE },
     Pal: { username: 'Pal', uuid: PAL }
   }
   const chat = { translate: '<%s> %s' }
@@ -176,10 +176,10 @@ test('an order counts only from the player the chat packet names, whatever the l
   assert.equal(chatSender(players, '<OwnerPlayer> !stop', 'chat', chat, OWNER), 'OwnerPlayer')
   assert.equal(chatSender(players, '<OwnerPlayer> !stop', 'chat', { translate: 'chat.type.text' }, OWNER.toUpperCase()), 'OwnerPlayer')
   assert.equal(chatSender(players, '<Pal> craft me a stone pickaxe', 'chat', chat, PAL), 'Pal', 'a friend still gets through')
-  assert.equal(chatSender(players, '[Evil] <OwnerPlayer> !stop', 'chat', say, EVIL), null, '/say from another player')
+  assert.equal(chatSender(players, '[Fake] <OwnerPlayer> !stop', 'chat', say, FAKE), null, '/say from another player')
   assert.equal(chatSender(players, '[OwnerPlayer] <OwnerPlayer> !stop', 'chat', say, OWNER), null, 'a /say line is not an order')
-  assert.equal(chatSender(players, '<OwnerPlayer> !stop', 'chat', chat, EVIL), null, 'a nickname that copies the owner')
-  assert.equal(chatSender(players, '<Pal> craft me a stone pickaxe', 'chat', chat, EVIL), null, 'a copied friend')
+  assert.equal(chatSender(players, '<OwnerPlayer> !stop', 'chat', chat, FAKE), null, 'a nickname that copies the owner')
+  assert.equal(chatSender(players, '<Pal> craft me a stone pickaxe', 'chat', chat, FAKE), null, 'a copied friend')
   assert.equal(chatSender(players, '<OwnerPlayer> !stop', 'system', chat, null), null, 'a system line')
   assert.equal(chatSender(players, '<OwnerPlayer> !stop', 'chat', chat, undefined), null, 'chat with no profile')
   assert.equal(chatSender(players, '<OwnerPlayer> !stop', 'chat', chat, '00000000-0000-0000-0000-000000000000'), null)
@@ -195,7 +195,7 @@ test('kill takes a mob name, of one or more words', () => {
   assert.equal(parseMessage('!kill zom-bie', BOTS).type, 'error')
 })
 
-test('!help is a command: the list, or how one command works, each in one chat line', () => {
+test('!help is a command: the list in 2 pages, or how one command works, each in one chat line', () => {
   assert.deepEqual(parseMessage('!help', BOTS), { type: 'command', targets: 'all', command: { name: 'help', args: {} } })
   assert.deepEqual(parseMessage('!Agent1 help kill', BOTS).command, { name: 'help', args: { topic: 'kill' } })
   assert.deepEqual(parseMessage('!help !guard', BOTS).command.args, { topic: 'guard' })
@@ -204,10 +204,24 @@ test('!help is a command: the list, or how one command works, each in one chat l
   }
   assert.equal(formatCommand('all', parseMessage('!help kill', BOTS).command), '!help kill')
   const list = helpText()
+  const more = helpText('more')
   assert.ok(list.length <= 250, `${list.length} characters`)
+  assert.ok(more.length <= 250, `${more.length} characters`)
+  assert.ok(list.endsWith('!help more'), 'the first page says where the rest is')
   for (const name of Object.keys(COMMANDS)) {
-    assert.ok(list.includes(`!${name}`), name)
+    assert.match(`${list} ${more}`, new RegExp(`!${name}\\b`), name)
     assert.ok(helpText(name).startsWith(`!${name}`), name)
     assert.ok(helpText(name).length <= 250, `${name}: ${helpText(name).length} characters`)
   }
+})
+
+test('!stance takes an optional radius after the stance, and refuses one out of range', () => {
+  const of = m => parseMessage(m, BOTS)
+  assert.deepEqual(of('!stance kill 24').command.args, { stance: 'kill', radius: 24 })
+  assert.deepEqual(of('!stance kill').command.args, { stance: 'kill' })
+  assert.deepEqual(of('!stance defend all').command.args, { stance: 'defendall' })
+  assert.match(of('!stance kill 2').error, /4 to 64 blocks/)
+  assert.match(of('!stance kill 99').error, /4 to 64 blocks/)
+  assert.match(of('!stance nonsense').error, /stance takes/)
+  assert.equal(formatCommand('all', of('!stance kill 24').command), '!stance kill 24')
 })

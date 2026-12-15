@@ -4,11 +4,16 @@
 const { parseCraftRequest, resolveTarget, TARGETS, LABEL } = require('./skills/crafter_plan')
 const { parseGatherArgs, parseGatherRequest, KINDS: GATHER_KINDS } = require('./skills/gather_kinds')
 const { resolveGoal } = require('./goal_plan')
+const { STANCES, MIN_RADIUS: STANCE_MIN, MAX_RADIUS: STANCE_MAX, stanceFromWords } = require('./stance')
 
 const PREFIX = '!'
 const DEFAULT_KILL_RADIUS = 50
 const DEFAULT_GUARD_RADIUS = 16
 const DEFAULT_MINE_COUNT = 5
+const DEFAULT_PATROL_RADIUS = 16
+const DEFAULT_LIGHT_RADIUS = 8
+const MAX_LIGHT_RADIUS = 32
+const WORLD_EDGE = 30000000
 const MAX_RADIUS = 128
 const MAX_MINE_COUNT = 576  // 9 stacks
 const HUMAN_LEVELS = ['off', 'light', 'full']
@@ -39,10 +44,30 @@ const COMMANDS = {
   blueprints: '!blueprints  list the blueprints the agents can build',
   gather: '!gather <wood|cobblestone|iron|diamonds> [count]  get more of a raw material and keep it in the bag (default 16 logs, 32 cobblestone, 8 raw iron, 3 diamonds), for example !gather iron 10',
   craft: '!craft <item> [keep]  craft a wooden, stone, iron or diamond pickaxe, a furnace or a crafting table and hand it to the player, or with keep leave it in the bot bag (a pickaxe it needs itself), for example !craft stone pickaxe, !craft iron pickaxe keep',
-  get: '!get <item> [count]  work out every step to get an item from the bag, chests, the owner or by gathering, then hand it to the owner, for example !get diamond pickaxe'
+  get: '!get <item> [count]  work out every step to get an item from the bag, chests, the owner or by gathering, then hand it to the owner, for example !get diamond pickaxe',
+  stance: '!stance [kill|defend|defendall|mobs|passive] [radius]  what the agents fight on their own: every enemy, what attacks them or the owner (default), what attacks any player, only mobs, or nothing. Alone it says the current one',
+  spare: '!spare [player]  put a player on the friend list so no agent can hit them, alone it lists who is spared',
+  unspare: '!unspare [player]  take a spared player off the friend list, never the owner, a bot or a configured friend',
+  escort: '!escort <player> | off  follow one player and protect them, that player can never be a target',
+  patrol: '!patrol [radius]  walk around this spot (default 16), fighting by the stance, until !stop',
+  retreat: '!retreat <health> | off  back off from a fight at or below that health (1 to 19)',
+  goto: '!goto <x> <y> <z>  walk to those coordinates',
+  sethome: '!sethome  remember where it stands as its home',
+  home: '!home  walk back to its home',
+  bag: '!bag  say what it carries',
+  giveme: '!giveme <item> [count]  walk to the owner and hand over that item from its bag (all of it by default), never during a fight',
+  equip: '!equip <item>  hold it, or wear it if it is armor',
+  drop: '!drop <item> [count]  drop that item (all of it by default), never during a fight',
+  store: '!store [item]  put that item, or everything but tools, armor and its food, in a chest nearby, never during a fight',
+  take: '!take <item> [count]  take that item from a chest nearby (default 1)',
+  light: '!light [radius]  place the torches it carries around the area (default 8)',
+  nightvision: '!nightvision [on|off]  night vision for every agent, alone it switches it',
+  haste: '!haste [on|off]  Haste for every agent, alone it switches it'
 }
+// The first page of !help, the rest of COMMANDS is on !help more
+const HELP_FIRST = ['kill', 'guard', 'stance', 'spare', 'unspare', 'escort', 'patrol', 'retreat', 'stop', 'come', 'follow', 'stay', 'goto', 'sethome', 'home', 'status', 'doing', 'plan', 'danger', 'bag']
 // Jobs one bot takes when the owner asks all the agents (two bots on one site would get in each other's way)
-const SOLO = new Set(['build', 'farm', 'expand', 'explore', 'design', 'craft', 'get'])
+const SOLO = new Set(['build', 'farm', 'expand', 'explore', 'design', 'craft', 'get', 'giveme', 'take', 'light'])
 const DEFAULT_EXPLORE_RADIUS = 64
 const FACINGS = ['north', 'east', 'south', 'west']
 const CROPS = { wheat: 'wheat', wheats: 'wheat', carrot: 'carrot', carrots: 'carrot', potato: 'potato', potatoes: 'potato' }
@@ -90,7 +115,7 @@ function parseChatLine (text) {
 const PLAYER_CHAT = new Set(['chat.type.text', '<%s> %s'])
 const NIL_UUID = '00000000-0000-0000-0000-000000000000'
 
-// The player who really sent a chat line, or null. The text can be made to look like anyone ("[Evil] <Owner> !stop"
+// The player who really sent a chat line, or null. The text can be made to look like anyone ("[Fake] <Owner> !stop"
 // from /say or a plugin), so this goes by the sender's UUID in the packet: it has to be ordinary player chat, from a
 // UUID in the server's player list, and the name in the line has to be that player's. players is bot.players, the rest
 // are the arguments of Mineflayer's messagestr event
@@ -110,10 +135,48 @@ const intIn = (s, lo, hi) => {
   return Math.min(hi, Math.max(lo, parseInt(s, 10)))
 }
 
-// The answer to !help, one chat line: every command, or how one works. A usage too long for a line loses its example
+// "iron pickaxe 3" as { item: 'iron_pickaxe', count: 3 }, count null when none is said, or null for a bad name
+function itemWords (rest) {
+  const last = rest[rest.length - 1]
+  const counted = rest.length > 1 && /^\d+$/.test(last)
+  const item = (counted ? rest.slice(0, -1) : rest).join('_').toLowerCase().replace(/^minecraft:/, '')
+  if (!/^[a-z0-9_]{1,48}$/.test(item)) return null
+  return { item, count: counted ? intIn(last, 1, MAX_MINE_COUNT) : null }
+}
+
+// The stacks in a bag that a word means: the exact item, its singular, else one item with that word in its name
+function itemsNamed (items, word) {
+  const want = String(word).toLowerCase()
+  const single = want.replace(/s$/, '')
+  for (const name of [want, single]) {
+    const exact = items.filter(i => i.name === name)
+    if (exact.length) return exact
+  }
+  const loose = items.filter(i => i.name.split('_').some(p => p === want || p === single))
+  return loose.filter(i => i.name === loose[0].name)
+}
+
+// What it carries in one chat line, the biggest stacks first
+function bagLine (items) {
+  const totals = new Map()
+  for (const i of items) if (i) totals.set(i.name, (totals.get(i.name) || 0) + i.count)
+  if (!totals.size) return 'My bag is empty'
+  const parts = [...totals].sort((a, b) => b[1] - a[1]).map(([n, c]) => `${c} ${n.replace(/_/g, ' ')}`)
+  let line = `I carry ${parts[0]}`
+  let shown = 1
+  while (shown < parts.length && `${line}, ${parts[shown]} and ${parts.length} more`.length <= CHAT_LINE) line += `, ${parts[shown++]}`
+  return shown < parts.length ? `${line} and ${parts.length - shown} more` : line
+}
+
+// The answer to !help, one chat line: the commands in 2 pages, or how one works. A usage too long for a line loses its
+// example
 function helpText (topic = null) {
+  if (topic === 'more') {
+    const rest = Object.keys(COMMANDS).filter(n => !HELP_FIRST.includes(n))
+    return `More: ${rest.map(n => `!${n}`).join(' ')}. Say !help <command> for one`
+  }
   if (!topic || !Object.hasOwn(COMMANDS, topic)) {
-    return `Commands: ${Object.keys(COMMANDS).map(n => `!${n}`).join(' ')} !help. Say !help <command> for one`
+    return `Commands: ${HELP_FIRST.map(n => `!${n}`).join(' ')} !help more`
   }
   const usage = COMMANDS[topic]
   return usage.length > CHAT_LINE ? usage.replace(/, for example .*$/, '') : usage
@@ -145,9 +208,76 @@ function parseCommand (words) {
     case 'help': {
       // "!help kill" says how one command works, anything else lists them all
       const topic = String(rest[0] || '').toLowerCase().replace(/^!/, '')
-      return { name, args: rest.length === 1 && Object.hasOwn(COMMANDS, topic) ? { topic } : {} }
+      return { name, args: rest.length === 1 && (topic === 'more' || Object.hasOwn(COMMANDS, topic)) ? { topic } : {} }
     }
-    case 'stop': case 'come': case 'follow': case 'stay': case 'status': case 'doing': case 'danger': case 'plan': case 'give': case 'quiet': case 'verbose': case 'blueprints':
+    case 'stance': {
+      if (!rest.length) return { name, args: {} }
+      const words = rest.slice()
+      let radius = null
+      if (/^\d+$/.test(String(words.at(-1)))) radius = Number(words.pop())
+      const stance = stanceFromWords(words)
+      if (!stance) return { error: `stance takes ${STANCES.join(', ')}` }
+      if (radius !== null && (radius < STANCE_MIN || radius > STANCE_MAX)) {
+        return { error: `the stance radius is ${STANCE_MIN} to ${STANCE_MAX} blocks` }
+      }
+      return { name, args: radius === null ? { stance } : { stance, radius } }
+    }
+    case 'spare': case 'unspare': {
+      if (!rest.length) return { name, args: {} }
+      if (rest.length > 1 || !/^\w{1,16}$/.test(rest[0])) return { error: `${name} takes one player name` }
+      return { name, args: { player: rest[0] } }
+    }
+    case 'nightvision': case 'haste': {
+      if (!rest.length) return { name, args: {} }
+      const w = rest[0].toLowerCase()
+      if (rest.length > 1 || !['on', 'off'].includes(w)) return { error: `${name} takes on or off` }
+      return { name, args: { on: w === 'on' } }
+    }
+    case 'escort': {
+      if (rest.length === 1 && rest[0].toLowerCase() === 'off') return { name, args: { off: true } }
+      if (rest.length !== 1 || !/^\w{1,16}$/.test(rest[0])) return { error: 'escort takes one player name, or off' }
+      return { name, args: { player: rest[0] } }
+    }
+    case 'goto': {
+      if (rest.length !== 3 || !rest.every(w => /^-?\d+$/.test(w) && Math.abs(Number(w)) <= WORLD_EDGE)) return { error: 'goto takes x y z, for example !goto 100 64 -20' }
+      const [x, y, z] = rest.map(Number)
+      return { name, args: { x, y, z } }
+    }
+    case 'patrol': {
+      if (rest.length > 1) return { error: 'patrol takes one radius' }
+      const radius = rest.length ? intIn(rest[0], 2, MAX_RADIUS) : DEFAULT_PATROL_RADIUS
+      if (radius === null) return { error: `patrol needs a number for the radius, got "${rest[0]}"` }
+      return { name, args: { radius } }
+    }
+    case 'light': {
+      if (rest.length > 1) return { error: 'light takes one radius' }
+      const radius = rest.length ? intIn(rest[0], 1, MAX_LIGHT_RADIUS) : DEFAULT_LIGHT_RADIUS
+      if (radius === null) return { error: `light needs a number for the radius, got "${rest[0]}"` }
+      return { name, args: { radius } }
+    }
+    case 'retreat': {
+      const w = String(rest[0] || '').toLowerCase()
+      if (rest.length === 1 && w === 'off') return { name, args: { health: null } }
+      if (rest.length !== 1 || !/^\d+$/.test(w) || Number(w) < 1 || Number(w) > 19) return { error: 'retreat takes a health from 1 to 19, or off' }
+      return { name, args: { health: Number(w) } }
+    }
+    case 'giveme': case 'drop': case 'take': {
+      const it = rest.length ? itemWords(rest) : null
+      if (!it) return { error: `${name} needs an item, for example !${name} torch 5` }
+      return { name, args: it }
+    }
+    case 'equip': {
+      const it = rest.length ? itemWords(rest) : null
+      if (!it || it.count !== null) return { error: 'equip needs one item, for example !equip iron chestplate' }
+      return { name, args: { item: it.item } }
+    }
+    case 'store': {
+      if (!rest.length) return { name, args: { item: null } }
+      const it = itemWords(rest)
+      if (!it || it.count !== null) return { error: 'store takes one item, or nothing for everything but its tools, armor and food' }
+      return { name, args: { item: it.item } }
+    }
+    case 'stop': case 'come': case 'follow': case 'stay': case 'status': case 'doing': case 'danger': case 'plan': case 'give': case 'quiet': case 'verbose': case 'blueprints': case 'sethome': case 'home': case 'bag':
       if (rest.length) return { error: `${name} takes nothing after it` }
       return { name, args: {} }
     case 'mine': {
@@ -236,7 +366,7 @@ function parseCommand (words) {
       return { name, args: { item: goal.item, count } }
     }
     default:
-      return { error: `unknown command "${head || ''}", try !kill !guard !stop !come !follow !stay !mine !status !doing !give !human !quiet !verbose !build !farm !expand !explore !design !blueprints !craft !gather !get !help` }
+      return { error: `unknown command "${head || ''}", say !help for the list` }
   }
 }
 
@@ -335,6 +465,28 @@ function formatCommand (target, command) {
     if (a.keep) parts.push('keep')
   } else if (command.name === 'get') {
     parts.push(a.item, a.count)
+  } else if (command.name === 'stance') {
+    if (a.stance) parts.push(a.stance)
+    if (a.radius) parts.push(a.radius)
+  } else if (command.name === 'spare' || command.name === 'unspare') {
+    if (a.player) parts.push(a.player)
+  } else if (command.name === 'nightvision' || command.name === 'haste') {
+    if (a.on !== undefined) parts.push(a.on ? 'on' : 'off')
+  } else if (command.name === 'escort') {
+    parts.push(a.off ? 'off' : a.player)
+  } else if (command.name === 'goto') {
+    parts.push(a.x, a.y, a.z)
+  } else if (command.name === 'patrol' && a.radius !== DEFAULT_PATROL_RADIUS) {
+    parts.push(a.radius)
+  } else if (command.name === 'light' && a.radius !== DEFAULT_LIGHT_RADIUS) {
+    parts.push(a.radius)
+  } else if (command.name === 'retreat') {
+    parts.push(a.health ?? 'off')
+  } else if ((command.name === 'giveme' || command.name === 'drop' || command.name === 'take') && a.item) {
+    parts.push(a.item)
+    if (a.count !== null && a.count !== undefined) parts.push(a.count)
+  } else if (command.name === 'equip' || command.name === 'store') {
+    if (a.item) parts.push(a.item)
   }
   return PREFIX + (target && target !== 'all' ? `${target} ` : '') + parts.join(' ')
 }
@@ -347,11 +499,15 @@ module.exports = {
   DEFAULT_KILL_RADIUS,
   DEFAULT_GUARD_RADIUS,
   DEFAULT_MINE_COUNT,
+  DEFAULT_PATROL_RADIUS,
+  DEFAULT_LIGHT_RADIUS,
   HUMAN_LEVELS,
   resolveBlocks,
   parseChatLine,
   chatSender,
   helpText,
+  itemsNamed,
+  bagLine,
   parseCommand,
   parseMessage,
   formatCommand

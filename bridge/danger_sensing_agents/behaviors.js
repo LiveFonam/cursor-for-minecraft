@@ -1,14 +1,16 @@
-// The agents' modes, highest priority first: escape, kill, retreat, avoid, guard, mobfight, defend, findfood, eat, give,
-// come, resupply, craft, gather, build, mine, explore, farm, follow, guardpost, idle. Stop is not a mode, the manager checks it before
-// any of these every tick (modes.js).
+// The agents' modes, highest priority first: escape, kill, retreat, avoid, guard, mobfight, defend, stance, findfood, eat,
+// give, come, errand, resupply, craft, gather, build, mine, explore, farm, escort, follow, patrol, guardpost, idle. Stop is
+// not a mode, the manager checks it before any of these every tick (modes.js).
 //
-// Escape, retreat, avoid, mobfight, defend, findfood, eat and resupply are always on: they act whenever the danger
+// Escape, retreat, avoid, mobfight, defend, stance, findfood, eat and resupply are always on: they act whenever the danger
 // assessor (threats.js, ctx.danger) says so, pausing whatever job runs below them, and the job carries on after. In a food
 // emergency (findfood) the kill and guard orders wait too, so only the danger responses still outrank finding food.
 //
 // Every mode belongs to one skill profile, and reaches the game only through that profile's skill:
-//   fight    kill, guard, defend          the trained network behind fight(bot, target) (skills/fight.js)
-//   mobfight mobfight                     scripted melee against mobs with what it carries (skills/mob_fight.js)
+//   fight    kill, guard, defend, stance  a player goes to the trained network behind fight(bot, target) (skills/fight.js),
+//                                         anything else to the mob fighter (skills/mob_fight.js)
+//   mobfight mobfight                     the trained mob network, else scripted melee, with what it carries
+//                                         (skills/mob_fight.js)
 //   survive  escape, retreat, avoid, findfood, eat, resupply
 //                                         getting out of lava and fire, running, eating, gathering food, cooking and
 //                                         food from its farm (skills/food.js, food_plan.js, food_mission.js, cook.js,
@@ -17,8 +19,8 @@
 //   craft    craft                        the crafter role: craft requests from chat (skills/crafter.js)
 //   gather   gather                       the gatherer role: wood, cobblestone, iron, diamonds (skills/gatherer.js)
 //   build    build, farm                  blueprints, crafting and farming (skills/build.js, craft.js, farm.js)
-//   move     give, come, explore, follow, guardpost
-//                                         pathfinder walks (explore: skills/explore.js)
+//   move     give, come, errand, explore, escort, follow, patrol, guardpost
+//                                         pathfinder walks and small owner errands (explore: skills/explore.js)
 // The manager switches profiles as control moves between modes, so any one skill can later be swapped for a
 // learned policy without touching the others.
 
@@ -46,6 +48,8 @@ const { KINDS: GATHER_KINDS, tasksFromItems, carriedOf } = require('./skills/gat
 const { DangerAssessor, FOOD_RESERVE, CREEPER_SAFE, BOSS_RADIUS, survivesBlast } = require('./threats')
 const { Announcer } = require('./announcer')
 const { sleep } = require('./skills/human')
+const { itemsNamed } = require('./commands')
+const { findContainers, deposit, fetchFrom } = require('./skills/storage')
 
 const KEEP = /(_pickaxe|_axe|_sword|_shovel|_hoe|_helmet|_chestplate|_leggings|_boots)$|^(shield|bow|crossbow|arrow|torch)$/
 const GIVE_MIN_RANGE = 1.5    // blocks from the owner, closer than this a thrown item flies past them
@@ -58,12 +62,12 @@ const RESUPPLY_ROAM_MS = 180000   // one walk around for food and wood when no a
 const ROAM_RECHECK_MS = 5000      // danger close or just moved by the server: how soon it asks again
 const ROAM_HOLD_MS = 15000        // after the server moves it, it stays put this long before it walks off again
 const TELEPORT_BLOCKS = 4         // further than this between two looks is the server moving it, not a walk
-const ROAM_BLOCKERS = new Set(['follow', 'guard', 'guardpost'])  // orders that keep it where it is
+const ROAM_BLOCKERS = new Set(['follow', 'guard', 'guardpost', 'escort', 'patrol'])  // orders that keep it where it is
 const RESUPPLY_ROUNDS = 4         // hunting rounds per food run, each up to 3 animals (skills/food.js)
 const ESCAPE_RETRY_MS = 5000      // on fire with no water anywhere: let it burn out, look again after this
 const LAVA_RETRY_MS = 250         // in lava a failed try is tried again almost at once
 const HUNT_DURING = new Set(['gather', 'mine', 'explore'])  // jobs a short hunt may step into: no window open, nothing to hand over
-const WORK_MODES = new Set(['give', 'come', 'goalstep', 'craft', 'gather', 'build', 'mine', 'explore', 'farm'])  // a job that ends: food never holds one up
+const WORK_MODES = new Set(['give', 'come', 'errand', 'goalstep', 'craft', 'gather', 'build', 'mine', 'explore', 'farm'])  // a job that ends: food never holds one up
 const DEEP = 8                    // a job more than this far below where it started is underground
 const FOOD_STOP_HOLD_MS = 60000   // after !stop it leaves food alone this long, even with none left
 const FOOD_RETRY_MS = 5000        // a food mission that failed starts again after this
@@ -71,6 +75,15 @@ const FOOD_STAY_SAY_MS = 120000   // told to stay with no food: it says so this 
 const POST_RANGE = 2              // this close to its guard post counts as on it
 const POST_CHECK_MS = 1000        // after a walk back, how long before it checks the post again
 const POST_RETRY_MS = 10000       // after a walk back that failed
+const STANCE_STOP_HOLD_MS = 10000 // after !stop the stance starts no new fight for this long
+const ERRAND_WALK_MS = 180000     // the longest single try of a !goto or !home
+const CHEST_RADIUS = 16           // how far !store and !take look for a chest
+const LIGHT_STEP = 6              // blocks between the torches of !light
+const PATROL_PAUSE_MS = 1000      // a look around at each point of a patrol
+const PATROL_STUCK_MS = 5000      // every point of the round failed: wait this long
+const PATROL_LEGS = [[1, 0], [0.7, 0.7], [0, 1], [-0.7, 0.7], [-1, 0], [-0.7, -0.7], [0, -1], [0.7, -0.7]]
+const WEAR = [[/_helmet$/, 'head'], [/(_chestplate|^elytra)$/, 'torso'], [/_leggings$/, 'legs'], [/_boots$/, 'feet'], [/^shield$/, 'off-hand']]
+const AIR = /^(cave_|void_)?air$/
 
 function ownerEntity (ctx) {
   return ctx.bot.players[ctx.agents.owner]?.entity || null
@@ -83,7 +96,31 @@ const foodHeld = ctx => !!ctx.staying || Date.now() < (ctx.foodHoldUntil || 0)
 // A food emergency it is free to act on: orders that are not danger responses wait
 const foodFirst = ctx => !!ctx.findFood?.urgent()
 
-// Kill and guard share this: get the kit once, then fight whatever target() picks, switching when it changes
+// What the stance (stance.js) lets it fight. With no stance everything is as it always was
+const mayFightMobs = ctx => ctx.agents.stance?.fightsMobs ?? true
+const mayFightPlayers = ctx => ctx.agents.stance?.fightsPlayers ?? true
+// a creeper that cornered a bare bot gets the scripted hit and back off: the network has no blast check of its own
+const useMobNet = (bot, target) => target.name !== 'creeper' || survivesBlast(bot)
+const playerEntity = (bot, name) => Object.values(bot.players || {}).find(p => p.username?.toLowerCase() === String(name).toLowerCase())?.entity || null
+
+// In a fight or running from one: no moment to hand over or put away what it fights with
+function inFight (ctx) {
+  const r = ctx.danger?.report
+  return ['fight', 'mobfight'].includes(ctx.manager?.active?.profile) || !!r?.fight || !!r?.flee
+}
+
+// The owner's !retreat limit: at or below that health with a danger close, it backs off through the retreat mode
+function retreatDue (ctx) {
+  const limit = ctx.retreatAt
+  if (limit === null || limit === undefined || !(ctx.bot.health <= limit)) return null
+  const r = ctx.danger.report
+  const near = (r.dangers || []).filter(x => x.entity && x.active && x.distance <= SAFE_DISTANCE).sort((a, b) => a.distance - b.distance)[0]
+  const from = r.fight || near
+  return from?.entity ? { from, reason: `health ${Math.ceil(ctx.bot.health)}, at my limit of ${limit}` } : null
+}
+
+// Kill, guard, defend and the stance share this: get the kit, then fight whatever target() picks with the best trained
+// network for it, switching when it changes. A player goes to fight(), anything else to the mob fighter
 class FightMode extends Mode {
   constructor (name, ctx) {
     super(name)
@@ -93,6 +130,7 @@ class FightMode extends Mode {
     this.kitReady = false
     this.kitAsked = false
     this.watched = null
+    this.skill = null  // 'player' or 'mob', the fighter in use
   }
 
   onStart () {
@@ -100,29 +138,49 @@ class FightMode extends Mode {
     this.kitAsked = false
   }
 
+  needsKit () { return true }
+
+  askKit () {
+    if (this.kitAsked) return
+    this.kitAsked = true
+    this.ctx.agents.ensureKit(this.ctx.bot).finally(() => { this.kitReady = true })
+  }
+
   enter () {
-    if (!this.kitAsked) {
-      this.kitAsked = true
-      this.ctx.agents.ensureKit(this.ctx.bot).finally(() => { this.kitReady = true })
-    }
+    if (this.needsKit(this.focus)) this.askKit()
   }
 
   update () {
-    if (!this.kitReady || !this.focus) return
-    const done = fight(this.ctx.bot, this.focus)
-    if (this.watched !== this.focus.id) {
-      this.watched = this.focus.id
-      const target = this.focus
+    const target = this.focus
+    if (!target) return
+    if (this.needsKit(target)) {
+      this.askKit()
+      if (!this.kitReady) return
+    }
+    const { bot, agents } = this.ctx
+    const skill = target.type === 'player' ? 'player' : 'mob'
+    if (this.skill && this.skill !== skill) {
+      if (skill === 'player') stopMobFight(bot)
+      else stopFight(bot)
+    }
+    this.skill = skill
+    const done = skill === 'player'
+      ? fight(bot, target)
+      : mobFight(bot, target, { moves: agents.noDigMoves(bot), log: agents.log, useNet: useMobNet(bot, target) })
+    if (this.watched !== target.id) {
+      this.watched = target.id
       done.then(r => {
-        if (r === 'dead') this.ctx.agents.event(this.ctx.bot, 'normal', `kill-${target.id}`, `Killed ${nameOf(target)}`)
-        if (r === 'no-brain') this.ctx.agents.event(this.ctx.bot, 'key', 'no-brain', 'My fighting network is not running')
+        if (r === 'dead') agents.event(bot, 'normal', `kill-${target.id}`, `Killed ${nameOf(target)}`)
+        if (r === 'no-brain') agents.event(bot, 'key', 'no-brain', 'My fighting network is not running')
       })
     }
   }
 
   exit () {
     this.watched = null
+    this.skill = null
     stopFight(this.ctx.bot)
+    stopMobFight(this.ctx.bot)
   }
 }
 
@@ -138,6 +196,7 @@ class KillMode extends FightMode {
 
   wants () {
     if (foodFirst(this.ctx)) return false  // the order stays on and carries on once it has eaten
+    if (retreatDue(this.ctx)) return false  // the owner's !retreat limit, the order carries on after
     const { bot, agents } = this.ctx
     const owner = ownerEntity(this.ctx)
     const center = owner ? owner.position : bot.entity.position
@@ -205,8 +264,9 @@ class RetreatMode extends Mode {
 
   wants () {
     const { manager, danger } = this.ctx
-    if (manager.get('kill').on && !foodFirst(this.ctx)) return false
-    const flee = danger.report.flee
+    const due = retreatDue(this.ctx)
+    if (!due && manager.get('kill').on && !foodFirst(this.ctx)) return false
+    const flee = danger.report.flee || due
     this.flee = flee
     this.threat = flee?.from?.entity || null
     return !!this.threat
@@ -249,7 +309,10 @@ class AvoidMode extends Mode {
   }
 
   wants () {
-    this.creeper = this.ctx.danger.report.avoid?.entity || null
+    const r = this.ctx.danger.report
+    // with mob fights off, a creeper the assessor would hand to the mob fighter is still backed away from
+    const handed = !mayFightMobs(this.ctx) && r.fight?.entity?.name === 'creeper' ? r.fight.entity : null
+    this.creeper = r.avoid?.entity || handed
     return !!this.creeper
   }
 
@@ -292,7 +355,7 @@ class MobFightMode extends Mode {
 
   wants () {
     const p = this.ctx.danger.report.fight
-    this.pick = p && p.entity && p.entity.type !== 'player' ? p : null
+    this.pick = p && p.entity && p.entity.type !== 'player' && mayFightMobs(this.ctx) ? p : null
     this.focus = this.pick?.entity || null
     return !!this.focus
   }
@@ -308,9 +371,7 @@ class MobFightMode extends Mode {
     const { bot, agents } = this.ctx
     if (!this.focus) return
     const target = this.focus
-    // a creeper that cornered a bare bot gets the scripted hit and back off: the network has no blast check of its own
-    const useNet = target.name !== 'creeper' || survivesBlast(bot)
-    const done = mobFight(bot, target, { moves: agents.noDigMoves(bot), log: agents.log, useNet })
+    const done = mobFight(bot, target, { moves: agents.noDigMoves(bot), log: agents.log, useNet: useMobNet(bot, target) })
     if (this.watched === target.id) return
     this.watched = target.id
     done.then(r => {
@@ -338,7 +399,7 @@ class DefendMode extends FightMode {
 
   wants () {
     const p = this.ctx.danger.report.fight
-    this.pick = p && p.entity && p.entity.type === 'player' ? p : null
+    this.pick = p && p.entity && p.entity.type === 'player' && mayFightPlayers(this.ctx) ? p : null
     this.focus = this.pick?.entity || null
     return !!this.focus
   }
@@ -357,6 +418,40 @@ class DefendMode extends FightMode {
   }
 
   describe () { return `defending against ${this.pick?.name || 'an enemy'}` }
+}
+
+// The stance the owner set (stance.js): what it fights with no order given. Below retreat and avoid, so those still come
+// first. The kit is only for a player, a mob fight uses what it carries
+class StanceMode extends FightMode {
+  constructor (ctx) {
+    super('stance', ctx)
+    this.always = true
+  }
+
+  // an escort watches around the player it escorts, else around the owner, else around itself
+  center () {
+    const { bot, agents } = this.ctx
+    const escorted = agents.stance.escortOf(bot.username)
+    return (escorted && playerEntity(bot, escorted)?.position) || ownerEntity(this.ctx)?.position || bot.entity.position
+  }
+
+  wants () {
+    const { bot, agents, danger } = this.ctx
+    const off = !agents.stance || foodFirst(this.ctx) || Date.now() < (this.ctx.stanceHoldUntil || 0)
+    // a creeper only when the assessor would not back away from it, so the two never pull against each other
+    this.focus = off ? null : agents.stance.pick(bot.entities, this.center(), bot.entity, this.focus, e => e.name !== 'creeper' || !!danger.netFights?.(e))
+    return !!this.focus
+  }
+
+  needsKit (target) { return target?.type === 'player' }
+
+  enter () {
+    this.kitAsked = false
+    this.kitReady = false
+    super.enter()
+  }
+
+  describe () { return `${this.ctx.agents.stance?.mode || 'stance'} stance${this.focus ? `, fighting ${nameOf(this.focus)}` : ''}` }
 }
 
 // A mode that runs one async job and turns itself off when it ends. A higher mode taking over cancels the job,
@@ -1104,6 +1199,214 @@ class GiveMode extends JobMode {
   describe () { return 'bringing you items' }
 }
 
+// Tosses up to want of these stacks. Returns how many went
+async function tossSome (bot, stacks, want) {
+  let n = 0
+  for (const item of stacks) {
+    if (n >= want) break
+    const c = Math.min(item.count, want - n)
+    if (c === item.count) await bot.tossStack(item)
+    else await bot.toss(item.type, null, c)
+    n += c
+  }
+  return n
+}
+
+function refusedInFight (ctx, what) {
+  if (!inFight(ctx)) return false
+  ctx.agents.say(ctx.bot, `I'm in a fight, so I won't ${what} anything right now`)
+  return true
+}
+
+// Solid ground with air above it near this column, the height closest to the given one first
+function lightFloor (bot, x, y, z) {
+  for (const dy of [-1, 0, -2, 1, -3, 2, -4, 3]) {
+    const p = new Vec3(x, y + dy, z)
+    if (bot.blockAt(p)?.boundingBox === 'block' && AIR.test(bot.blockAt(p.offset(0, 1, 0))?.name || '')) return p
+  }
+  return null
+}
+
+// Floor blocks on a grid around center with no torch close by yet, nearest first
+function lightSpots (bot, center, radius) {
+  const torches = ['torch', 'wall_torch'].map(n => bot.registry.blocksByName[n]?.id).filter(id => id !== undefined)
+  const reach = Math.floor(radius / LIGHT_STEP) * LIGHT_STEP
+  const out = []
+  for (let dx = -reach; dx <= reach; dx += LIGHT_STEP) {
+    for (let dz = -reach; dz <= reach; dz += LIGHT_STEP) {
+      if (Math.hypot(dx, dz) > radius) continue
+      const spot = lightFloor(bot, center.x + dx, center.y, center.z + dz)
+      if (spot && !bot.findBlocks({ point: spot, matching: torches, maxDistance: LIGHT_STEP - 1, count: 1 }).length) out.push(spot)
+    }
+  }
+  return out.sort((a, b) => a.distanceTo(center) - b.distanceTo(center))
+}
+
+// The owner's small jobs. Each says how it went. A fight or a meal can cut one short and it runs again after, so what is
+// already done is kept in p
+const ERRANDS = {
+  async walk (ctx, p, token) {
+    const { bot, agents } = ctx
+    try {
+      await walkTo(bot, new goals.GoalNear(p.x, p.y, p.z, 1), token, { ms: ERRAND_WALK_MS, log: agents.log })
+    } catch (err) {
+      if (!token.cancelled) agents.say(bot, `I can't get to ${p.x} ${p.y} ${p.z}: ${err.message}`.slice(0, 120))
+      return 'far'
+    }
+    if (!token.cancelled) agents.say(bot, p.arrive)
+    return 'said'
+  },
+
+  async giveme (ctx, p, token) {
+    const { bot, agents } = ctx
+    const want = p.left ?? p.count ?? Infinity
+    const lacks = () => {
+      agents.say(bot, `I have no ${p.item.replace(/_/g, ' ')}. !get ${p.item} would go and get it`)
+      return 'none'
+    }
+    if (!itemsNamed(bot.inventory.items(), p.item).length) return lacks()
+    if (!ownerEntity(ctx)) {
+      agents.say(bot, `I can't see you, ${agents.owner}`)
+      return 'far'
+    }
+    if (!await walkToOwner(ctx, token, 2)) return 'cancelled'
+    if (refusedInFight(ctx, 'hand over')) return 'fighting'
+    if (!await faceOwnerChest(ctx, token)) return token.cancelled ? 'cancelled' : 'far'
+    const stacks = itemsNamed(bot.inventory.items(), p.item)
+    if (!stacks.length) return lacks()
+    const n = await tossSome(bot, stacks, want)
+    p.left = want - n
+    if (typeof bot.waitForTicks === 'function') {
+      bot.setControlState('back', true)
+      await bot.waitForTicks(14)
+      bot.setControlState('back', false)
+    }
+    const short = p.count && n < p.count ? `, that is all I had of the ${p.count} you asked for` : ''
+    agents.say(bot, `Here: ${n} ${stacks[0].name.replace(/_/g, ' ')}${short}`)
+    return 'said'
+  },
+
+  async equip (ctx, p) {
+    const { bot, agents } = ctx
+    const item = itemsNamed(bot.inventory.items(), p.item)[0]
+    if (!item) {
+      agents.say(bot, `I have no ${p.item.replace(/_/g, ' ')} to equip`)
+      return 'none'
+    }
+    const dest = WEAR.find(([re]) => re.test(item.name))?.[1] || 'hand'
+    await bot.equip(item, dest)
+    agents.say(bot, `${dest === 'hand' ? 'Holding' : 'Wearing'} ${item.name.replace(/_/g, ' ')}`)
+    return 'said'
+  },
+
+  async drop (ctx, p) {
+    const { bot, agents } = ctx
+    if (refusedInFight(ctx, 'drop')) return 'fighting'
+    const stacks = itemsNamed(bot.inventory.items(), p.item)
+    if (!stacks.length) {
+      agents.say(bot, `I have no ${p.item.replace(/_/g, ' ')} to drop`)
+      return 'none'
+    }
+    const want = p.left ?? p.count ?? Infinity
+    const n = await tossSome(bot, stacks, want)
+    p.left = want - n
+    agents.say(bot, `Dropped ${n} ${stacks[0].name.replace(/_/g, ' ')}`)
+    return 'said'
+  },
+
+  async store (ctx, p, token) {
+    const { bot, agents } = ctx
+    if (refusedInFight(ctx, 'store')) return 'fighting'
+    const keepFood = foods(bot)[0]?.item?.name
+    const names = p.item ? new Set(itemsNamed(bot.inventory.items(), p.item).map(i => i.name)) : null
+    const fits = names ? i => names.has(i.name) : i => !KEEP.test(i.name) && i.name !== keepFood
+    if (!bot.inventory.items().some(fits)) {
+      agents.say(bot, p.item ? `I have no ${p.item.replace(/_/g, ' ')} to store` : 'Nothing to store')
+      return 'none'
+    }
+    const chests = findContainers(bot, bot.entity.position, CHEST_RADIUS)
+    if (!chests.length) {
+      agents.say(bot, `No chest within ${CHEST_RADIUS} blocks`)
+      return 'none'
+    }
+    let n = 0
+    for (const pos of chests) {
+      if (token.cancelled) return 'cancelled'
+      try {
+        n += await deposit(bot, pos, fits, token)
+      } catch (err) {
+        agents.log(`${bot.username} could not use the chest at ${pos}: ${err.message}`)
+      }
+      if (!bot.inventory.items().some(fits)) break
+    }
+    if (token.cancelled) return 'cancelled'
+    agents.say(bot, n ? `Stored ${n} items` : 'I could not put anything in the chests nearby')
+    return 'said'
+  },
+
+  async take (ctx, p, token) {
+    const { bot, agents } = ctx
+    const name = [p.item, p.item.replace(/s$/, '')].find(w => bot.registry.itemsByName[w])
+    if (!name) {
+      agents.say(bot, `I don't know the item ${p.item.replace(/_/g, ' ')}`)
+      return 'none'
+    }
+    if (!findContainers(bot, bot.entity.position, CHEST_RADIUS).length) {
+      agents.say(bot, `No chest within ${CHEST_RADIUS} blocks`)
+      return 'none'
+    }
+    const want = p.left ?? p.count ?? 1
+    const got = (await fetchFrom(bot, bot.entity.position, new Map([[name, want]]), token, CHEST_RADIUS)).get(name) || 0
+    p.left = want - got
+    if (token.cancelled) return 'cancelled'
+    const total = (p.count ?? 1) - p.left
+    agents.say(bot, total ? `Took ${total} ${name.replace(/_/g, ' ')}` : `No ${name.replace(/_/g, ' ')} in the chests nearby`)
+    return total ? 'said' : 'none'
+  },
+
+  async light (ctx, p, token) {
+    const { bot, agents } = ctx
+    const torch = () => bot.inventory.items().find(i => i.name === 'torch')
+    if (!torch()) await topUpTorches(ctx, token)
+    if (token.cancelled) return 'cancelled'
+    if (!torch() && !p.placed) {
+      agents.say(bot, 'I have no torches')
+      return 'none'
+    }
+    p.center = p.center || bot.entity.position.floored()
+    p.placed = p.placed || 0
+    for (const spot of lightSpots(bot, p.center, p.radius)) {
+      if (token.cancelled) return 'cancelled'
+      if (!torch()) break
+      try {
+        await goTo(bot, new goals.GoalNear(spot.x, spot.y + 1, spot.z, 3), token, 15000)
+        if (token.cancelled) return 'cancelled'
+        await bot.equip(torch(), 'hand')
+        await bot.placeBlock(bot.blockAt(spot), new Vec3(0, 1, 0))
+        p.placed++
+      } catch (err) {
+        agents.log(`${bot.username} torch at ${spot}: ${err.message}`)
+      }
+    }
+    agents.say(bot, `Placed ${p.placed} torches`)
+    return 'said'
+  }
+}
+
+// One small job from the owner: !goto, !home, !giveme, !equip, !drop, !store, !take, !light
+class ErrandMode extends JobMode {
+  constructor (ctx) { super('errand', ctx, 'move') }
+
+  async run (token) {
+    const { bot, agents } = this.ctx
+    bot.pathfinder.setMovements(agents.noDigMoves(bot))
+    const result = await ERRANDS[this.params.what](this.ctx, this.params, token)
+    return token.cancelled ? 'cancelled' : result
+  }
+
+  describe () { return this.params.label || this.params.what }
+}
+
 class MineMode extends JobMode {
   constructor (ctx) { super('mine', ctx, 'mine') }
 
@@ -1560,6 +1863,85 @@ class FollowMode extends Mode {
   describe () { return 'following you' }
 }
 
+// Stays with one named player. The stance keeps that player a friend while this is on, and StanceMode answers whatever
+// attacks them. Out of sight it does nothing and picks them up again when they come back
+class EscortMode extends Mode {
+  constructor (ctx) {
+    super('escort')
+    this.profile = 'move'
+    this.ctx = ctx
+    this.following = null
+  }
+
+  onStart () { this.ctx.agents.stance?.escort(this.ctx.bot.username, this.params.player) }
+
+  finish (result = 'done') {
+    const was = this.on
+    super.finish(result)
+    if (was) this.ctx.agents.stance?.endEscort(this.ctx.bot.username)
+  }
+
+  wants () { return !!playerEntity(this.ctx.bot, this.params.player) }
+
+  enter () { this.following = null }
+
+  update () {
+    const target = playerEntity(this.ctx.bot, this.params.player)
+    if (!target || target === this.following) return
+    const bot = this.ctx.bot
+    bot.pathfinder.setMovements(this.ctx.agents.noDigMoves(bot))
+    bot.pathfinder.setGoal(new goals.GoalFollow(target, 2), true)
+    this.following = target
+  }
+
+  exit () {
+    this.following = null
+    this.ctx.bot.pathfinder.setGoal(null)
+  }
+
+  describe () { return `escorting ${this.params.player}` }
+}
+
+// Walks a ring around the spot where the order was given until !stop. Any fight is the stance's, and the walk carries on
+// from the next point after
+class PatrolMode extends JobMode {
+  constructor (ctx) {
+    super('patrol', ctx, 'move')
+    this.post = null
+    this.leg = 0
+  }
+
+  onStart () {
+    this.post = this.ctx.bot.entity.position.clone()
+    this.leg = 0
+  }
+
+  record () {}  // it never ends by itself, so there is no result to report
+
+  async run (token) {
+    const { bot, agents } = this.ctx
+    bot.pathfinder.setMovements(agents.noDigMoves(bot))
+    let failed = 0
+    while (!token.cancelled) {
+      const [dx, dz] = PATROL_LEGS[this.leg % PATROL_LEGS.length]
+      const x = Math.round(this.post.x + dx * this.params.radius)
+      const z = Math.round(this.post.z + dz * this.params.radius)
+      try {
+        await walkTo(bot, new goals.GoalNearXZ(x, z, 2), token, { ms: 20000, tries: 0, log: agents.log })
+        failed = 0
+      } catch (err) {
+        if (token.cancelled) break
+        failed++
+      }
+      this.leg++
+      await sleep(failed >= PATROL_LEGS.length ? PATROL_STUCK_MS : PATROL_PAUSE_MS)
+    }
+    return 'cancelled'
+  }
+
+  describe () { return `patrolling within ${this.params.radius}` }
+}
+
 // Back to the guard post once nothing else wants the bot: below every job, so a fight, a meal, an order or !follow
 // always comes first, and never while told to !stay
 class GuardPostMode extends JobMode {
@@ -1628,10 +2010,12 @@ function makeModes (ctx) {
     new GuardMode(ctx),
     new MobFightMode(ctx),
     new DefendMode(ctx),
+    new StanceMode(ctx),
     findFood,
     new EatMode(ctx),
     new GiveMode(ctx),
     new ComeMode(ctx),
+    new ErrandMode(ctx),
     new ResupplyMode(ctx),
     new CraftMode(ctx),
     new TorchMode(ctx),
@@ -1640,7 +2024,9 @@ function makeModes (ctx) {
     new MineMode(ctx),
     new ExploreMode(ctx),
     new FarmMode(ctx),
+    new EscortMode(ctx),
     new FollowMode(ctx),
+    new PatrolMode(ctx),
     new GuardPostMode(ctx),
     new IdleMode()
   ], {
@@ -1650,6 +2036,7 @@ function makeModes (ctx) {
         ctx.foodHoldUntil = Date.now() + FOOD_STOP_HOLD_MS
         ctx.agents.event(ctx.bot, 'key', 'food-hold', 'Stopped. I still have no food, I will look again in a minute unless you say !stay', 30000)
       }
+      ctx.stanceHoldUntil = Date.now() + STANCE_STOP_HOLD_MS
       ctx.agents.stopAll(ctx.bot)
     },
     profileChanged: (prev, next) => ctx.agents.profileChanged(ctx, prev, next),
@@ -1658,7 +2045,9 @@ function makeModes (ctx) {
       try { text = next ? next.describe() : 'idle' } catch { text = next ? next.name : 'idle' }
       // a job getting control back after a fight or a meal
       if (next && !next.always && next.entries > 1) text = `back to ${text}`
-      ctx.announcer.modeChanged(next ? next.name : 'idle', text)
+      // an errand says how it went itself, so only !doing hears about it
+      if (next?.name === 'errand') Object.assign(ctx.announcer, { task: text, taskSince: ctx.announcer.now(), stepText: null, stepSince: null, why: null })
+      else ctx.announcer.modeChanged(next ? next.name : 'idle', text)
     },
     ticked: () => {
       findFood.watch()
@@ -1669,4 +2058,4 @@ function makeModes (ctx) {
   return manager
 }
 
-module.exports = { makeModes, foodBeforeLongDig, TorchMode, CraftMode, GatherMode, KillMode, GuardMode, GuardPostMode, RetreatMode, AvoidMode, MobFightMode, DefendMode, EscapeMode, FindFoodMode, ResupplyMode, EatMode, MineMode, BuildMode, FarmMode, ExploreMode, FollowMode, ComeMode, GiveMode, IdleMode, KEEP, jobHooks, foodHooks, planFood }
+module.exports = { makeModes, inFight, StanceMode, ErrandMode, EscortMode, PatrolMode, foodBeforeLongDig, TorchMode, CraftMode, GatherMode, KillMode, GuardMode, GuardPostMode, RetreatMode, AvoidMode, MobFightMode, DefendMode, EscapeMode, FindFoodMode, ResupplyMode, EatMode, MineMode, BuildMode, FarmMode, ExploreMode, FollowMode, ComeMode, GiveMode, IdleMode, KEEP, jobHooks, foodHooks, planFood }

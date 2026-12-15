@@ -8,18 +8,8 @@ flowchart LR
     B --> C["The agent leaves through the iron door<br/>You stay and become a spectator"]
     C --> D["Wood, stone, food, mobs,<br/>iron, diamonds"]
     D --> E["The agent comes back<br/>and hands you the pickaxe"]
-    E --> F["!evil<br/>Night falls and the mobs break in"]
-    F --> G["!1v1<br/>You against the axe fighter"]
+    E --> F["!1v1<br/>The agent fights you where you stand"]
 ```
-
-## Being built next
-
-If you pick this up in another session, this is the target:
-
-1. The evil god gets smarter plans. Code maps where mobs can really walk and tests each plan on that map. Claude Haiku chooses among the plans that passed and remembers what worked against this player.
-2. It can tell a base from a plain building or a dug-in hole. It looks for a respawn bed, chests and furnaces that have been used, blocks the player placed, time spent there and defenses. It rules out villages, temples and other structures the game generated.
-3. It can reach a player who dug into the ground. It finds the cheapest route through the ground, chains creeper blasts, and comes through nearby caves.
-4. The night siege in step 7 passes its tests in a simulated world and still needs a full run on a real server.
 
 ## The corner display
 
@@ -34,15 +24,18 @@ node bridge/danger_sensing_agents/demo/corner_display.js
 
 ## Start it
 
-You need the agents server from [the setup guide](danger-sensing-agents-setup.md), running on this machine. Plain English needs an `ANTHROPIC_API_KEY` in your environment.
+You need the agents server from [the setup guide](danger-sensing-agents-setup.md), running on this machine. Plain English needs an Anthropic API (application programming interface) key, which `./set-key.sh` saves on this computer. Every `!` command except `!design` works without one.
 
 ```sh
 DEMO_PLAYER=<your Minecraft name> \
-DEMO_FIGHTER_RUN=<folder of a trained fighter> \
 node bridge/danger_sensing_agents/demo/run.js
 ```
 
 Join the server. When the log says the demo is ready, type `!reset` in chat.
+
+The 1 versus 1 (1v1) fight uses the best aggressive fighter by default. For the plain fighter, add `DEMO_DUEL=plain` and `DEMO_FIGHTER_RUN=<folder of a trained fighter>`.
+
+The demo runs 1 agent. The world and gathering agents have only ever been tested 1 at a time. Their networks are small, so in theory you could run a whole army of them, but that is untested.
 
 ## The walkthrough
 
@@ -77,7 +70,7 @@ You stay exactly where you are and become a spectator. Your body keeps standing 
 
 To see through the agent's eyes during a task, type `!pov` or `!follow`, or say something like `lemme see your pov`. To fly free again, type `!spec` or `!unfollow`, or say `back to spectator`.
 
-If the agent dies during a task, you go straight into its new view. If you chose to fly free with `!spec`, you stay free until that task ends.
+If the agent dies during a task, you keep flying free. If you asked for its view with `!pov`, your camera moves to its new body.
 
 Haste is off unless you ask for it. `!haste` switches it, and `!haste on` or `!haste off` sets it. You can also say `use haste` or `mine faster`. Once on, it stays on through tasks, deaths and resets until you turn it off.
 
@@ -86,7 +79,7 @@ Watch for these along the way:
 - **Tools:** it chops wood with the axe. The wooden pickaxe only digs 3 cobblestone, then it makes a stone pickaxe. Dirt is dug by hand or with a shovel, so the pickaxe doesn't wear out.
 - **Food:** it kills close animals on the way, before it gets hungry. It eats ready food like bread first and cooks raw meat in a furnace with coal or wood.
 - **Torches:** it makes a small stock from spare coal and places only a few.
-- **Fights:** zombies, skeletons, endermen and creepers switch it to the trained mob network.
+- **Fights:** zombies, skeletons, endermen and creepers switch it to the trained mob network when its weights are installed, and to scripted melee otherwise.
 - **Lava:** it won't break a block that is holding lava back, its paths stay clear of lava, and it swims to the nearest bank if it falls in.
 - **Mobs that can't reach it:** it ignores a mob with no walking route to it, like one sealed in a cave under its floor, and keeps digging. The mob counts again once a route opens. Endermen, flying mobs, skeletons with a clear shot and anything that hits it always count.
 - **Tunnels:** it remembers the tunnels it dug and walks back through them on the next ore trip.
@@ -114,48 +107,48 @@ Type `!chest`. This is the same start, but the base chest already holds 3 diamon
 
 Plain `!reset` always empties the chest, so the agent does the whole job.
 
-### 7. Wake the evil god
-
-```text
-!evil
-```
-
-This uses the base you are already in. The world turns to midnight and the agent leaves, so it is you against the mobs. To bring the agent back, type `!agent` or say `spawn the agent`.
-
-The evil god directs the mobs already near your base. It only summons one when a job has nobody to do it. Then it attacks once:
-
-1. It picks the wall with the driest route that zombies can reach, because water makes it hard for them to get in.
-2. A creeper blows a hole in that wall.
-3. An enderman moves nearby blocks to build a path across what is left, like the blast crater or a moat.
-4. Zombies with wooden axes and iron helmets follow that path to you.
-
-If no side can be reached, one creeper and 3 zombies make a simpler scripted attack. To attack again, type `!stop` or `!reset` first. A task, `!reset`, `!chest`, `!stop` or `!1v1` ends evil and brings the day back.
-
-To see the enderman's path, type `!moat` first. It digs a water moat around the base, and `!reset` removes it.
-
-Claude Haiku picks the plan from a fixed menu and writes a short taunt. It gets at most 4 calls per minute, 40 per hour and 150 until the demo restarts. If the model fails, times out or has no key, the scripted plan runs.
-
-### 8. Fight it yourself
+### 7. Fight it yourself
 
 ```text
 !1v1
 ```
 
-You and the trained axe fighter, shown as `FNNs` and its version, go to a yellow and black 20 by 20 arena in full diamond with an axe, sword, shield, crossbow and bow. Your crossbow starts loaded, and the fighter plays with 100 ms of ping. Both of you are in adventure mode, so nothing can be broken or placed.
+The agent fights you right where you are, with the best aggressive fighter. There is no arena and nobody is teleported to one.
 
-You start 16 blocks apart, with time to load a crossbow. The arena is open. Set `DEMO_PILLARS=1` to add 1 or 2 mirrored pairs of solid gray pillars to each fight. They are off by default because the fighter cannot see them yet.
+1. Whatever is running stops, and you stay on your spot. If you were spectating, you land on open ground by the agent.
+2. The agent walks away from you, aiming for about 16 blocks, for up to 10 seconds. The fight starts from wherever it got to.
+3. You both turn to face each other, and a 3, 2, 1 countdown on a boss bar holds you still. Health points (HP) show under each name.
+4. You fight once, for up to 3 minutes. It ends on a death, the time limit or `!stop`. The demo then says the result and restores your health.
 
-A 3, 2, 1 countdown on a boss bar holds both of you still. Then the fight starts, with HP under each name. It lasts up to 3 minutes, then you return to your base.
+Nothing is lost. Keep inventory is on during the fight. You only get the fight gear you are missing, in empty slots, and you keep it afterwards. The agent's whole bag is saved in 2 barrels at the top of the world while it holds the fight kit, then put back. Game modes and rules return to what they were, even if the fighter crashes.
+
+The fighter is not good at chasing anyone, and the open world has no walls, so you can get away from it here by running.
+
+With `DEMO_FIGHT_SERVER` set, the fight is on its own server instead. `!1v1`, or words like `fight me`, `let's fight` or `take me to the fight`, stops whatever is running, puts you back at your spot, and sends you to [the 1v1 server](#a-match-in-its-own-world) with the game's `transfer` command. Type `!back` there to come back.
 
 To watch the fighter think, see [the live neuron screen](#the-live-neuron-screen).
 
-### 9. Run it again
+### 8. Run it again
 
 `!reset` rebuilds the base for another go. `!stop` stops whatever is happening and brings you back to the base.
 
 ## A match in its own world
 
-This runs the same fight without the walkthrough. One command starts a separate Paper server with its own flat world, which stays up between matches. Type `go` in chat to start a best of 3 (first to 2 wins). A drawn fight gives the point to the fighter. When the match ends, the score resets and the server waits for your next `go`.
+This is the arena fight, and the one `./play.sh` runs. One command starts a separate Paper server with its own flat world, which stays up between matches. Type `go` in chat to start a best of 3 (first to 2 wins). A drawn fight gives the point to the fighter. When the match ends, the score resets and the server waits for your next `go`.
+
+You and the best aggressive fighter, shown as `FNNs`, go to a yellow and black 20 by 20 arena in full diamond with an axe, sword, shield, crossbow and bow. Your crossbow starts loaded, and the fighter plays with 0 or 100 ms of added delay, picked at random for each fight. Both of you are in adventure mode, so nothing can be broken or placed. You start 16 blocks apart, and a 3, 2, 1 countdown holds you both still. Each fight lasts up to 3 minutes.
+
+The fighter is not good at chasing anyone. That is why the platform is small and you start on low hunger, 4.5 of 10 bars, so you cannot sprint away for long.
+
+`./play.sh` keeps the arena open. Started by hand, this server adds 1 or 2 mirrored pairs of solid gray pillars to each fight unless you set `DEMO_PILLARS=0`.
+
+These commands work on this server:
+
+| Type this | What happens |
+|---|---|
+| `!level [early, middle, late, best]` | Chooses the fighter for the next match. Alone, it says the current one |
+| `!stats` | Your last match: damage dealt and taken, hits, crits, shield disables, arrow hits, time the fighter held its axe and average distance |
+| `!rematch` | Starts another match once one has been played |
 
 Before the first run:
 
@@ -166,21 +159,24 @@ Then start it:
 
 ```sh
 DEMO_PLAYER=<your Minecraft name> \
-DEMO_FIGHTER_RUN=<folder of a trained fighter> \
 node bridge/danger_sensing_agents/demo/one_v_one.js
 ```
 
-Join `localhost:25570` when the log asks you to. The console uses port 25571. `ONE_V_ONE_PORT` and `ONE_V_ONE_CONSOLE_PORT` change them. The server only accepts connections from this machine, and everything it writes stays in `runs/one-v-one`, which git ignores. Press Ctrl-C to stop early. Only the server process this run started is stopped.
+Join `localhost:25570` when the log asks you to, or come over from the walkthrough with `!1v1`. The console uses port 25571. `ONE_V_ONE_PORT` and `ONE_V_ONE_CONSOLE_PORT` change them. The server only accepts connections from this machine, and everything it writes stays in `runs/one-v-one`, which git ignores. Press Ctrl-C to stop early. Only the server process this run started is stopped.
 
-Set `ONE_V_ONE_STAY=1` to keep the server up. A new match then follows each one, and if you leave, it waits for you to come back.
+To run it back to back with the walkthrough, start both and link them with the addresses your game connects to:
+
+- `DEMO_FIGHT_SERVER=<host:port>` on the walkthrough points at this server. `!1v1` then sends you here.
+- `ONE_V_ONE_RETURN=<host:port>` here points at the walkthrough's server. `!back`, or `back to the base`, then sends you back. It only works between matches, never during a fight.
+- This server accepts transfers on its own. The walkthrough's server needs `accepts-transfers=true` in its `server.properties` for the way back.
 
 ## The live neuron screen
 
 While a fight runs, in either version, open <http://127.0.0.1:8770>. The page keeps trying to reconnect between fights, so you can leave it open.
 
-It has four columns: the input groups, 32 neurons from layer 1, 32 from layer 2, and the 11 action heads with the choice each one picked. A brighter blue node is more active. Lines are the strongest connections at this moment, blue when they excite and red when they inhibit, and thicker lines are stronger. Hover over anything to read its name, live value, what it is high and low on, what it reads and what it pushes.
+It has 4 columns: the input groups, 40 neurons from layer 1, 40 from layer 2, and the decisions with the choice each one picked. The plain fighter shows 32 neurons per layer. A brighter blue node is more active. Lines are the strongest connections at this moment, blue when they excite and red when they inhibit, and thicker lines are stronger. Hover over anything to read its name, live value, what it is high and low on, what it reads and what it pushes.
 
-Neurons are grouped into named clusters, such as crits and jumps, shields, crossbow and the sprint jump crit range. The names are labels for what each group was measured tracking, and they only appear on the exact network they were measured on. Otherwise the page says so and shows `Neuron <id>`, with the live connections but no made-up meaning.
+With the plain fighter, neurons are grouped into named clusters, such as crits and jumps, shields, crossbow and the sprint jump crit range. The names are labels for what each group was measured tracking, and they only appear on the exact network they were measured on. Otherwise the page says so and shows `Neuron <id>`, with the live connections but no made-up meaning.
 
 The fight never waits for the page. Set `DEMO_NEURONS_PORT` to use another port, or to 0 for no screen.
 
@@ -199,10 +195,24 @@ The fight never waits for the page. Set `DEMO_NEURONS_PORT` to use another port,
 | `use haste`, `mine faster` | Turns Haste on in plain words |
 | `!mob [zombie, skeleton, enderman, creeper]` | Sends a mob at the agent |
 | `!animal [cow, pig, sheep, chicken]` | Puts an animal next to the agent |
-| `!evil` | Night falls and the mobs nearby attack your base, until a task, `!reset`, `!chest`, `!stop` or `!1v1` |
-| `!agent` or `spawn the agent` | Brings the agent back during `!evil` |
-| `!moat` | Digs a water moat around the base. `!reset` removes it |
-| `!1v1` | One fight against the trained axe fighter, then you return to the base |
+| `!1v1` | The agent walks about 16 blocks away and fights you once where you stand, with the best aggressive fighter. With `DEMO_FIGHT_SERVER` set, it sends you to the 1v1 server |
+| `fight me`, `let's fight`, `take me to the fight` | The same as `!1v1`, only when `DEMO_FIGHT_SERVER` is set |
+| `!back` or `back to the base` | On the 1v1 server, between matches: back to the walkthrough, when `ONE_V_ONE_RETURN` is set |
+| `!stance [kill, defend, defendall, mobs, passive]` | Sets what the agent fights on its own (default `defend`) |
+| `!spare [player]`, `!unspare [player]` | Puts a player on the friend list, or takes them off. `!spare` alone lists them |
+| `!escort <player>` or `!escort off` | Follows 1 player and protects them |
+| `!patrol [radius]` | Walks around this spot, fighting by the stance |
+| `!retreat <health>` or `!retreat off` | Backs off from a fight at or below that health (1 to 19) |
+| `!goto <x> <y> <z>` | Walks to those coordinates |
+| `!sethome`, `!home` | Remembers where it stands as home, or walks back there |
+| `!bag` | Says what it carries |
+| `!giveme <item> [count]` | Hands you an item from its bag |
+| `!equip <item>` | Holds an item, or wears it if it is armor |
+| `!drop <item> [count]` | Drops an item |
+| `!store [item]` | Puts an item, or everything but its tools, armor and food, in a chest nearby |
+| `!take <item> [count]` | Takes an item from a chest nearby |
+| `!light [radius]` | Places the torches it carries around the area |
+| `!nightvision [on, off]` | Gives the agent Night Vision, or takes it away |
 | `!stop` | Stops everything and brings you back to the base |
 | `!help` | Lists the commands |
 
@@ -210,7 +220,7 @@ Only the player named in `DEMO_PLAYER` can run these.
 
 ## Mobs in the demo
 
-The demo keeps the four hostile mobs the network trained against: zombie, skeleton, enderman and creeper. Every other hostile mob is removed. Animals stay, so the agent can hunt them.
+The demo keeps the 4 hostile mobs the network trained against: zombie, skeleton, enderman and creeper. Every other hostile mob is removed. Animals stay, so the agent can hunt them.
 
 ## When the agent dies
 

@@ -1,41 +1,10 @@
-"""FNNs neuron screen: a live page that shows the fighter's policy network firing during a real 1v1.
-
-Off unless DEMO_NEURONS=1. The page is at http://127.0.0.1:<DEMO_NEURONS_PORT> (default 8765), bound to loopback
-only, so another monitor reaches it through an SSH tunnel.
-
-The fight never waits for it. play.py hands over one copy of each decision's numbers and moves on. A background
-thread redoes the network's math in numpy from its own copy of the weights, keeps only the newest frame, and does
-nothing at all while no page is open. Every failure is caught here.
-
-What the numbers mean:
-- Inputs: slot meanings come from the fighter client. This network has 126 inputs:
-  the 125 in OBS_DIM plus slot 121, the enemy kind input (1 for a mob, 0 for a player, stage.json kind_inputs), which
-  pushes the 4 strategy inputs to slots 122 to 125.
-- A connection's strength right now is its weight times the activation feeding it. An input group's line is the sum
-  of its slots' weight times input, which is exactly that group's share of what feeds the neuron.
-- A line into a decision is the neuron's push on the picked option's lead: activation times (weight to the pick minus
-  the mean weight to the allowed options). These add up exactly to the pick's logit minus the allowed mean, apart from
-  the bias, and unlike a gradient they do not vanish when the network is sure. Each decision is scaled to its own
-  strongest line, so every decision circle shows what feeds it.
-- The two middle columns show a fixed set of neurons, chosen once from the weights alone, so no dot ever moves.
-- The 3 inputs pushing a middle neuron are the largest of (d neuron's input / d input) times the input: how much each
-  input moves what feeds that neuron at this moment, before its own tanh, in the scaled form the network receives.
-
-Post-fight stats, each checked against 41 saved real rounds and the damage numbers:
-- dealt and taken are real health drops. They sum to the health lost in every round, and dealt matched a test
-  player's own health log in live private fights.
-- crits (FNNs on the player) matched the crit packets that player received, 9 of 9 in live private fights.
-- arrow_hits and arrow_hit_me come from server packets, and each one lines up with real damage in the saved rounds.
-- my_blocks never coincides with damage on the same step.
-- Left out: hits and full_hits count swings sent at a target, not hits that landed. blocked is a sound heuristic and
-  40% of its steps carried damage. enemy_crits (the player's crits on FNNs) read 24 where the player's client saw 42
-  crit packets in the same fight, so it is not shown until that gap is explained.
-"""
-
+import argparse
 import base64
 import json
 import math
 import os
+import socket
+import sys
 import threading
 import time
 from collections import deque
@@ -48,17 +17,17 @@ ACTION_DIMS = [3, 3, 2, 2, 18, 15, 3, 2, 5, 2, 2]
 PITCH_STEPS = [-40.0, -20.0, -8.0, -3.0, -1.0, 0.0, 1.0, 3.0, 8.0, 20.0, 40.0, -0.5, 0.5, -0.25, 0.25]
 YAW_STEPS = [-90.0, -45.0, -20.0, -10.0, -4.0, -1.5, 0.0, 1.5, 4.0, 10.0, 20.0, 45.0, 90.0, 180.0, -0.5, 0.5, -0.25, 0.25]
 
-HOST = "127.0.0.1"  # never another interface, the screen reaches the other monitor through an SSH tunnel
-DEFAULT_PORT = 8765
-MIN_GAP = 0.085  # seconds between frames, about 10 a second (decisions come every 100 ms)
-SHOWN = 40  # neurons drawn from each 256 neuron layer
-KEPT_ROUNDS = 40  # finished rounds with full stats kept for the page
+HOST = "127.0.0.1"
+DEFAULT_PORT = 8770
+BIND_TRIES = 12
+BIND_WAIT = 0.25
+FEED_SECONDS = 1.0
+MIN_GAP = 0.085
+SHOWN = 40
+KEPT_ROUNDS = 40
 MAX_PAGES = 6
-PUSH_SCALE = 64.0  # the push values travel as 16 bit numbers over this range
-STREAM_TYPE = "text/" + "ev" + "ent-stream"  # the browser's streaming type
-# The meter's ends, from the value network on 9,132 decisions of saved real fights: 1st to 99th percentile -0.59 to
-# 1.97, about 0.7 just before a won round ended and about -0.5 before a lost one
-VALUE_LOW, VALUE_HIGH = -1.0, 2.0
+PUSH_SCALE = 64.0
+STREAM_TYPE = "text/" + "ev" + "ent-stream"
 
 GROUND_START, GROUND_SIZE = 49, 7
 GROUPS = [
@@ -77,7 +46,7 @@ GROUPS = [
     ("Arrows nearby", [117, 118, 119]),
     ("Plan", [121, 122, 123, 124, 125]),
 ]
-SPEED = 20 / 3  # the speed slots hold blocks a tick times 3
+SPEED = 20 / 3
 ROUND_COUNTERS = ("dealt", "taken", "crits", "arrow_hits", "arrow_hit_me", "my_blocks")
 
 
@@ -91,7 +60,6 @@ def _flag(name, note=""):
 
 
 def input_labels(n, fair_health=True, plan=("first plan", "second plan")):
-    """One entry per input slot. Anything but the known 126 slot layout gets honest generic names."""
     if n != 126:
         return [{"name": f"Input {i}", "kind": "num", "scale": 1.0, "unit": "", "digits": 3, "cap": None,
                  "signed": True, "note": "meaning not known for this network"} for i in range(n)]
@@ -111,7 +79,7 @@ def input_labels(n, fair_health=True, plan=("first plan", "second plan")):
         10: _num("Enemy speed to my right", SPEED, "blocks/s", 2, cap=3.0, signed=True),
         11: _num("Enemy speed upward", SPEED, "blocks/s", 2, cap=3.0, signed=True),
         12: _flag("I am on the ground"),
-        13: _flag("Enemy on the ground", "judged from its height not changing"),
+        13: _flag("Enemy on the ground", "inferred from its height not changing"),
         14: _num("My health", 20, "of 20", 1),
         15: _num("Enemy health, my estimate" if fair_health else "Enemy health", 20, "of 20", 1,
                  note="counted from the hits I saw land" if fair_health else ""),
@@ -197,8 +165,6 @@ def _step_name(s, plus, minus):
 
 
 def action_labels():
-    """The 11 decisions as bridge/fighter.js act() reads them. Turn steps add to the yaw, so positive turns left, and
-    positive look steps go up. Options keep their index, order is how the page lays them out."""
     def plain(name, options, shorts=None):
         return {"name": name, "options": options, "short": shorts or options, "order": list(range(len(options)))}
 
@@ -214,8 +180,8 @@ def action_labels():
         plain("Strafe", ["none", "left", "right"]),
         plain("Sprint", ["off", "on"]),
         plain("Jump", ["off", "on"]),
-        steps("Turn", YAW_STEPS.tolist(), "left", "right"),
-        steps("Look", PITCH_STEPS.tolist(), "up", "down"),
+        steps("Turn", YAW_STEPS, "left", "right"),
+        steps("Look", PITCH_STEPS, "up", "down"),
         plain("Attack", ["none", "click", "double click"]),
         plain("Use item", ["off", "hold"]),
         plain("Weapon", ["keep", "axe", "sword", "crossbow", "bow"]),
@@ -225,7 +191,6 @@ def action_labels():
 
 
 def override_note():
-    """What can change a pick between the network and the game (bridge/showmatch.js, bridge/showmatch_chase.js)."""
     if os.environ.get("DEMO_SHOWMATCH") != "1":
         return "Picks shown are the network's."
     if os.environ.get("DEMO_CHASE") == "1":
@@ -235,7 +200,6 @@ def override_note():
 
 
 def input_nodes(n):
-    """The input column: one circle per named group, with the whole ground grid as one circle."""
     if n != 126:
         return [("Inputs", list(range(n)))]
     return [(name, list(slots)) for name, slots in GROUPS] + [
@@ -243,17 +207,11 @@ def input_nodes(n):
 
 
 class Net:
-    """A numpy copy of the policy and value networks."""
 
-    def __init__(self, model):
-        sd = {k: v.detach().cpu().numpy().astype(np.float32).copy() for k, v in model.policy.state_dict().items()}
-        self.w1, self.b1 = sd["mlp_extractor.policy_net.0.weight"], sd["mlp_extractor.policy_net.0.bias"]
-        self.w2, self.b2 = sd["mlp_extractor.policy_net.2.weight"], sd["mlp_extractor.policy_net.2.bias"]
-        self.wa, self.ba = sd["action_net.weight"], sd["action_net.bias"]
-        self.v1, self.vb1 = sd["mlp_extractor.value_net.0.weight"], sd["mlp_extractor.value_net.0.bias"]
-        self.v2, self.vb2 = sd["mlp_extractor.value_net.2.weight"], sd["mlp_extractor.value_net.2.bias"]
-        self.vo, self.vob = sd["value_net.weight"], sd["value_net.bias"]
-        self.dims = [int(d) for d in model.action_space.nvec]
+    def __init__(self, weights, biases, nvec):
+        self.w1, self.w2, self.wa = [np.asarray(w, dtype=np.float32) for w in weights]
+        self.b1, self.b2, self.ba = [np.asarray(b, dtype=np.float32) for b in biases]
+        self.dims = [int(d) for d in nvec]
         if self.dims != list(ACTION_DIMS) or self.wa.shape[0] != sum(ACTION_DIMS):
             raise ValueError(f"unexpected action layout {self.dims}")
         if self.w1.shape[0] != 256 or self.w2.shape != (256, 256):
@@ -267,7 +225,6 @@ class Net:
         self.sel1, self.sel2 = self.choose()
 
     def choose(self):
-        """The shown neurons, from the weights alone: strongest in times out, then ordered to cross fewer lines."""
         strength1 = np.linalg.norm(self.w1, axis=1) * np.linalg.norm(self.w2, axis=0)
         sel1 = np.argsort(-strength1, kind="stable")[:SHOWN]
         strength2 = np.linalg.norm(self.w2[:, sel1], axis=1) * np.linalg.norm(self.wa, axis=0)
@@ -283,25 +240,19 @@ class Net:
         h1 = np.tanh(self.w1 @ x + self.b1)
         h2 = np.tanh(self.w2 @ h1 + self.b2)
         logits = self.wa @ h2 + self.ba
-        value = self.vo @ np.tanh(self.v2 @ np.tanh(self.v1 @ x + self.vb1) + self.vb2) + self.vob
-        return h1, h2, logits, float(value[0])
+        return h1, h2, logits
 
     def pushes(self, x, h1):
-        """(d neuron's input / d input) times input for the shown neurons of both layers, shape (2 * SHOWN, inputs).
-        Measured before the neuron's own tanh, so a neuron pinned at -1 or 1 still shows what holds it there."""
         j2 = self.w2[self.sel2] @ ((1 - h1 * h1)[:, None] * self.w1)
         return np.vstack([self.w1[self.sel1] * x, j2 * x])
 
     def decision_pushes(self, h2, mask, pick):
-        """Each shown layer 2 neuron's push on each pick's lead over the allowed options, shape (decisions, SHOWN),
-        scaled so each decision's strongest line is 1."""
         out = np.zeros((len(self.dims), len(self.sel2)), dtype=np.float32)
         active = h2[self.sel2]
         at = 0
         for d, size in enumerate(self.dims):
             w = self.wa[at:at + size][:, self.sel2]
             ok = mask[at:at + size]
-            # with one option allowed there is no rival, so the pick is compared with all the options
             row = active * (w[pick[d]] - w[ok if ok.sum() > 1 else np.ones(size, dtype=bool)].mean(axis=0))
             top = float(np.abs(row).max())
             out[d] = row / top if top > 0 else row
@@ -309,7 +260,6 @@ class Net:
         return out
 
     def probabilities(self, logits, mask):
-        """The softmax of each decision over its allowed options, as MaskableCategorical does."""
         out = np.zeros_like(logits)
         at = 0
         for d in self.dims:
@@ -328,7 +278,6 @@ def _b64(a):
 
 
 def _scaled(s):
-    """A strength matrix as signed bytes, against the strongest line of its gap at this moment."""
     top = float(np.abs(s).max()) if s.size else 0.0
     if top <= 0 or not math.isfinite(top):
         return _b64(np.zeros(s.shape, dtype=np.int8))
@@ -336,8 +285,7 @@ def _scaled(s):
 
 
 def build_frame(net, seq, x, raw, mask, action):
-    """One SSE message for one decision."""
-    h1, h2, logits, value = net.forward(x)
+    h1, h2, logits = net.forward(x)
     probs = net.probabilities(logits, mask)
     pick = [int(a) for a in action]
     s1, s2 = net.sel1, net.sel2
@@ -347,11 +295,11 @@ def build_frame(net, seq, x, raw, mask, action):
     order = np.argsort(-np.take_along_axis(size, top, axis=1), axis=1)
     top = np.take_along_axis(top, order, axis=1)
     top_push = np.take_along_axis(push, top, axis=1)
-    activity = np.sqrt((net.member @ (x * x)) / net.sizes)  # how far each group sits from its training average
+    activity = np.sqrt((net.member @ (x * x)) / net.sizes)
     body = {
         "n": seq,
         "t": round(time.time(), 3),
-        "v": round(value, 4),
+        "v": None,
         "pick": pick,
         "raw": _b64(raw),
         "g": _b64(np.round(np.clip(activity / 2, 0, 1) * 255).astype(np.uint8)),
@@ -368,13 +316,11 @@ def build_frame(net, seq, x, raw, mask, action):
 
 
 def rounds_path():
-    """Where bridge/showmatch.js writes every finished round."""
     folder = os.environ.get("DEMO_SHOWMATCH_DATA")
     return (Path(folder) if folder else Path(__file__).resolve().parent.parent / "data") / "showmatch-rounds.jsonl"
 
 
 def read_rounds(path):
-    """The readable rows of the round log, oldest first. A missing file or a half written line is simply skipped."""
     rows = []
     try:
         with open(path, encoding="utf-8") as f:
@@ -395,8 +341,6 @@ def _number(v):
 
 
 def summarize_rounds(rows, skip):
-    """The overall record, recent rounds and the best of 3 in progress. Only rows after skip belong to this fight's
-    bridge, whose score starts at 0 to 0. Rows with an unknown result are never counted as wins or losses."""
     results = [r.get("result") for r in rows]
     record = {"wins": results.count("win"), "losses": results.count("loss"), "unknown": results.count("unknown")}
     record["other"] = len(results) - record["wins"] - record["losses"] - record["unknown"]
@@ -422,7 +366,6 @@ def summarize_rounds(rows, skip):
 
 
 class Screen:
-    """Takes decisions from the fight loop and serves the newest one to any open page."""
 
     def __init__(self, net, meta, page):
         self.net = net
@@ -431,8 +374,8 @@ class Screen:
         self.pages = 0
         self.seq = 0
         self.data = None
-        self.fresh = threading.Condition()  # a new frame is ready for the pages
-        self.todo = threading.Condition()  # a new decision is ready for the worker
+        self.fresh = threading.Condition()
+        self.todo = threading.Condition()
         self.job = None
         self.last = 0.0
         self.publish_us = deque(maxlen=4000)
@@ -440,29 +383,17 @@ class Screen:
         self.errors = 0
         self.last_error = ""
         self.server = None
-        self.tally = {}  # the round in progress
-        self.rounds = deque(maxlen=KEPT_ROUNDS)  # finished rounds, kept here so a page reload still has them
+        self.tally = {}
+        self.rounds = deque(maxlen=KEPT_ROUNDS)
         self.rounds_file = rounds_path()
-        self.rounds_skip = len(read_rounds(self.rounds_file))  # rows from before this fight's bridge started
+        self.rounds_skip = len(read_rounds(self.rounds_file))
         self.rounds_key = None
         self.rounds_cache = None
         self.rounds_lock = threading.Lock()
-        self.rounds_seen = 0  # every round whose last step has reached note_step
+        self.rounds_seen = 0
         self.last_hp = self.last_enemy_hp = None
 
-    def use_model(self, model):
-        """Switches to the exact network that plays. The screen starts on a plain load, before the player has joined.
-        The shown neurons stay the ones chosen first, so no dot moves."""
-        try:
-            net = Net(model)
-            net.sel1, net.sel2 = self.net.sel1, self.net.sel2
-            self.net = net
-        except Exception as exc:
-            self.note_error(exc)
-
     def note_step(self, info):
-        """Called once per decision on the fight's thread, page open or not. Adds up the round and never blocks or
-        raises: no lock, no file, no network."""
         try:
             tally = self.tally
             for key in ROUND_COUNTERS:
@@ -484,8 +415,6 @@ class Screen:
             self.note_error(exc)
 
     def pending_round(self, row):
-        """A round the log has but the fight loop does not yet: after a match's last round the bridge holds that step
-        until the next go. Health and damage are exact, the final step's crit or arrow can still be missing."""
         tally = dict(self.tally)
         done = {key: round(tally.get(key, 0.0), 1) for key in ROUND_COUNTERS}
         for key, before, after in (("taken", self.last_hp, row.get("hp")),
@@ -496,7 +425,6 @@ class Screen:
         return done
 
     def rounds_body(self):
-        """The post-fight strip's data. Runs on a page's thread, never the fight's."""
         try:
             stat = self.rounds_file.stat()
             key = (stat.st_mtime_ns, stat.st_size)
@@ -514,9 +442,8 @@ class Screen:
                           separators=(",", ":")).encode()
 
     def publish(self, obs, raw, masks, action):
-        """Called once per decision on the fight's thread. Copies the numbers and returns, and never raises."""
         if self.pages <= 0:
-            return  # nobody is watching, so nothing to do
+            return
         start = time.perf_counter()
         try:
             if start - self.last >= MIN_GAP:
@@ -524,7 +451,7 @@ class Screen:
                 job = (np.array(obs[0], dtype=np.float32), np.array(raw, dtype=np.float32),
                        np.array(masks[0], dtype=bool), np.array(action[0]))
                 with self.todo:
-                    self.job = job  # an older job nobody took is dropped, only the newest matters
+                    self.job = job
                     self.todo.notify()
         except Exception as exc:
             self.note_error(exc)
@@ -603,7 +530,7 @@ class Handler(BaseHTTPRequestHandler):
         if screen.pages >= MAX_PAGES:
             self.send_error(503)
             return
-        self.connection.settimeout(5)  # a stuck page drops off instead of holding a thread
+        self.connection.settimeout(5)
         self.send_response(200)
         self.send_header("Content-Type", STREAM_TYPE)
         self.send_header("Cache-Control", "no-store")
@@ -620,7 +547,6 @@ class Handler(BaseHTTPRequestHandler):
                 with screen.fresh:
                     screen.fresh.wait_for(lambda: screen.seq != seen, timeout=10)
                     seq, data = screen.seq, screen.data
-                # newest frame only: a page that fell behind skips whatever it missed
                 self.wfile.write(data if seq != seen and data else b": still here\n\n")
                 self.wfile.flush()
                 seen = seq
@@ -633,33 +559,71 @@ class QuietServer(ThreadingHTTPServer):
     daemon_threads = True
 
     def handle_error(self, request, client_address):
-        pass  # a page closing mid write is normal
+        pass
 
 
-def start(model, stage=None, variant=None):
-    """Starts the screen, or returns None (and the fight goes on) if anything about it fails."""
+def start(net, plan, port):
     try:
-        port = int(os.environ.get("DEMO_NEURONS_PORT") or DEFAULT_PORT)
-        net = Net(model)
-        plan = ("first plan", "second plan")
-        if variant is not None:
-            from .strategies import FAMILIES, StrategyRuntime
-            phases = StrategyRuntime(variant).phases()[0]
-            if len(phases) > 1:
-                plan = (FAMILIES[phases[0]]["name"], FAMILIES[phases[1]]["name"])
-        fair = bool((stage or {}).get("fair_health"))
-        meta = {"inputs": input_labels(net.n_inputs, fair, plan), "nodes": net.nodes, "ground": GROUND_START,
+        meta = {"inputs": input_labels(net.n_inputs, True, plan), "nodes": net.nodes, "ground": GROUND_START,
                 "ground_size": GROUND_SIZE, "known": net.n_inputs == 126, "actions": action_labels(),
                 "layer": 256, "shown": SHOWN, "sel1": net.sel1.tolist(), "sel2": net.sel2.tolist(),
-                "value": [VALUE_LOW, VALUE_HIGH], "push_scale": PUSH_SCALE, "note": override_note()}
+                "value": None, "rounds": False, "push_scale": PUSH_SCALE, "note": override_note()}
         page = (Path(__file__).parent / "neuron_screen.html").read_bytes()
         screen = Screen(net, meta, page)
         handler = type("BoundHandler", (Handler,), {"screen": screen})
-        screen.server = QuietServer((HOST, port), handler)
+        for attempt in range(BIND_TRIES):
+            try:
+                screen.server = QuietServer((HOST, port), handler)
+                break
+            except OSError:
+                if attempt == BIND_TRIES - 1:
+                    raise
+                time.sleep(BIND_WAIT)
         threading.Thread(target=screen.work, name="neurons-work", daemon=True).start()
         threading.Thread(target=screen.server.serve_forever, name="neurons-http", daemon=True).start()
-        print(f"Neuron screen at http://{HOST}:{port}", flush=True)
+        print(f"Neuron screen at http://{HOST}:{port}", file=sys.stderr, flush=True)
         return screen
     except Exception as exc:
-        print(f"Neuron screen off: {exc}", flush=True)
+        print(f"Neuron screen off: {exc}", file=sys.stderr, flush=True)
         return None
+
+
+def follow(screen, feed, inputs, mask_size, heads):
+    size = inputs * 8 + mask_size + heads
+    parent = os.getppid()
+    feed.settimeout(FEED_SECONDS)
+    while os.getppid() == parent:
+        try:
+            data = feed.recv(size + 1)
+        except TimeoutError:
+            continue
+        except OSError:
+            return
+        if len(data) != size:
+            continue
+        x = np.frombuffer(data, np.float32, inputs, 0)
+        raw = np.frombuffer(data, np.float32, inputs, inputs * 4)
+        mask = np.frombuffer(data, np.bool_, mask_size, inputs * 8)
+        action = np.frombuffer(data, np.int8, heads, inputs * 8 + mask_size)
+        screen.publish([x], raw, [mask], [action])
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--weights", required=True)
+    ap.add_argument("--port", type=int, default=DEFAULT_PORT)
+    ap.add_argument("--feed-fd", type=int, required=True)
+    args = ap.parse_args()
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "aggressive_fighter"))
+    from brain.brain import BestBrain
+    from brain.strategies import FAMILIES
+    best = BestBrain(args.weights)
+    phases = best.runtime.phases()[0]
+    plan = (FAMILIES[phases[0]]["name"], FAMILIES[phases[1]]["name"]) if len(phases) > 1 else ("first plan", "second plan")
+    screen = start(Net(best.net.weights, best.net.biases, best.net.nvec), plan, args.port)
+    if screen is not None:
+        follow(screen, socket.socket(fileno=args.feed_fd), best.dim, best.mask_size, len(best.net.nvec))
+
+
+if __name__ == "__main__":
+    main()

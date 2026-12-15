@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+.venv/
+bridge/node_modules/
+config.json
+traces/

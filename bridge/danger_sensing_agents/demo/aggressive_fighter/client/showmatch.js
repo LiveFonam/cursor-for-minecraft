@@ -1,10 +1,3 @@
-// Show match identity. A Minecraft login holds at most 16 characters and no spaces, so the bot logs in as the last word
-// of DEMO_DISPLAY_NAME and a scoreboard team puts the words before it in front as a prefix. Its live health shows
-// under the name from a health objective on the below_name slot.
-//
-// Nothing here acts unless DEMO_SHOWMATCH=1. No fighter input reads scoreboards or teams (fair_health.js keeps its own
-// estimate), so the human's score, which the bot's client also receives, changes nothing the network observes.
-
 const fs = require('fs')
 const os = require('os')
 const path = require('path')
@@ -13,7 +6,7 @@ const ENABLED = process.env.DEMO_SHOWMATCH === '1'
 const DEFAULT_NAME = 'FNNs'
 const TEAM = 'showmatch'
 const OBJECTIVE = 'showmatch_health'
-const TEARDOWN_MS = 400  // the bridge exits right after, a dead RCON must not hold it
+const TEARDOWN_MS = 400
 
 let active = false
 let tearingDown = null
@@ -27,8 +20,6 @@ function identity () {
   return { login, prefix: words.length ? `${words.join(' ')} ` : '' }
 }
 
-// Where the human's ready marker and saved layout live. A show match clone has no runs/ folder, and writing there
-// when he typed go killed the bridge
 function stateDir (normal) {
   if (!ENABLED) return normal
   const dir = path.join(os.tmpdir(), 'demo-showmatch')
@@ -44,7 +35,6 @@ function isLogin (name) {
   return ENABLED && name === identity().login
 }
 
-// One login cannot sit in two arenas, and a human with the same name would kick the bot off the server
 function check (opts) {
   if (!ENABLED) return
   const { login } = identity()
@@ -52,8 +42,6 @@ function check (opts) {
   if (opts.human?.toLowerCase() === login.toLowerCase()) throw new Error(`the human cannot also be named ${login}`)
 }
 
-// Runs before the bot logs in. The server only fills a health score when the value changes, so an objective created
-// after login would read 0 until the first hit. Joining the team first also puts the full name in the join message
 async function setup (rcon) {
   if (!ENABLED) return
   const { login, prefix } = identity()
@@ -66,7 +54,6 @@ async function setup (rcon) {
     `team join ${TEAM} ${login}`,
     `scoreboard objectives remove ${OBJECTIVE}`
   ]) await rcon.send(command)
-  // The objective list shows display names only, so the replies to these two commands are the check
   const created = await rcon.send(`scoreboard objectives add ${OBJECTIVE} health ${JSON.stringify({ text: 'HP', color: 'red' })}`)
   const shown = await rcon.send(`scoreboard objectives setdisplay below_name ${OBJECTIVE}`)
   const members = await rcon.send(`team list ${TEAM}`)
@@ -75,8 +62,6 @@ async function setup (rcon) {
   if (!/^Set display slot/.test(shown)) throw new Error(`objective ${OBJECTIVE} is not on below_name: ${shown}`)
 }
 
-// Takes the name and health display off the server, so a later run without the show match sees none of it. Safe to
-// call twice: the close command and the end of stdin can both arrive
 function teardown (rcon) {
   if (!active) return tearingDown ?? Promise.resolve()
   active = false
@@ -91,12 +76,11 @@ function teardown (rcon) {
 const FIGHTS_PER_MATCH = 3
 const WINS_TO_TAKE_MATCH = 2
 const START_WORDS = 'go for axe or go-uhc for UHC'
-const START_FOOD = 9  // 4.5 of 10 bars with no saturation. Sprinting stops at 3 bars, so nobody can run forever
+const START_FOOD = 9
 
-// Commands can not set a player's food, so a strong hunger effect drains it and stops at the target
 async function lowerFood (player, rcon, waitTicks) {
   if (!ENABLED) return
-  await waitTicks(2)  // the round's full refill lands first
+  await waitTicks(2)
   await rcon.send(`effect clear ${player} minecraft:saturation`)
   await rcon.send(`effect give ${player} minecraft:hunger 15 255 true`)
   for (let t = 0; t < 200; t++) {
@@ -106,26 +90,23 @@ async function lowerFood (player, rcon, waitTicks) {
   }
   await rcon.send(`effect clear ${player} minecraft:hunger`)
 }
-// 20 by 20, exactly 5 by 5 floor squares, with the fighters 10 blocks apart. Every other run keeps 31 by 31
 const ARENA_HALF = ENABLED ? 10 : 15
-const ARENA_MAX = ENABLED ? 9 : 15  // the last floor block on the plus side, the first is -ARENA_HALF
-const ARENA_MID = (ARENA_MAX + 1 - ARENA_HALF) / 2  // the floor's true middle
-const ARENA_REACH = (ARENA_MAX + 1 + ARENA_HALF) / 2  // from that middle to a wall
+const ARENA_MAX = ENABLED ? 9 : 15
+const ARENA_MID = (ARENA_MAX + 1 - ARENA_HALF) / 2
+const ARENA_REACH = (ARENA_MAX + 1 + ARENA_HALF) / 2
 const ARENA_SPAWN_X = ENABLED ? 5 : 13
-const REMIND_EVERY = ENABLED ? 480 : 60  // in checks of 5 ticks, so every 2 minutes in a show match
+const REMIND_EVERY = ENABLED ? 480 : 60
 
-// Brings anyone inside to the middle, then removes the old 31 by 31 floor and walls outside the smaller arena
 function shrinkCommands (cx) {
   const OLD = 16
-  const low = -ARENA_HALF - 1  // the wall on the minus side
-  const high = ARENA_MAX + 1  // the wall on the plus side
+  const low = -ARENA_HALF - 1
+  const high = ARENA_MAX + 1
   return [
     `tp @a[x=${cx},y=100,z=0,distance=..40] ${cx} 100 0`,
     `fill ${cx - OLD} 98 ${-OLD} ${cx + OLD} 105 ${low - 1} air`,
     `fill ${cx - OLD} 98 ${high + 1} ${cx + OLD} 105 ${OLD} air`,
     `fill ${cx - OLD} 98 ${low} ${cx + low - 1} 105 ${high} air`,
     `fill ${cx + high + 1} 98 ${low} ${cx + OLD} 105 ${high} air`,
-    // the stone layer is laid again right after, only under the floor, so no ring shows around it
     `fill ${cx + low} 98 ${low} ${cx + high} 98 ${high} air`
   ]
 }
@@ -135,7 +116,6 @@ function enchanted (id, levels) {
   return `${id}[enchantments={${list}}]`
 }
 
-// The UHC kit's enchantment levels (brain/sim/kits.py), anything else passes through unchanged
 function uhcGear (id) {
   if (/_(helmet|chestplate|leggings|boots)$/.test(id)) return enchanted(id, { protection: 2, unbreaking: 3 })
   if (/_(axe|sword)$/.test(id)) return enchanted(id, { sharpness: 2, unbreaking: 3 })
@@ -144,11 +124,8 @@ function uhcGear (id) {
   return id
 }
 
-// The fighter keeps its usual slots, because its network was trained on them
 const uhcBotKit = kit => kit.map(([slot, item]) => [slot, uhcGear(item)])
 
-// The player's UHC kit (KIT_ITEMS in brain/sim/uhc_env.py). Everyone fights in adventure mode, so anything placed
-// carries the blocks it may go on
 function uhcHumanKit (placeOn) {
   const place = `[can_place_on=[{blocks:${placeOn}}]]`
   return [
@@ -176,21 +153,18 @@ function uhcHumanKit (placeOn) {
   ]
 }
 
-// Pearls in flight and dropped items must not carry into the next UHC round
 const uhcCleanup = center => ['ender_pearl', 'item', 'fishing_bobber'].map(type =>
   `kill @e[type=minecraft:${type},x=${center.x},y=100,z=${center.z},distance=..40]`)
 
-// A player whose saved mode is spectator gets a normal body, so go can start the fight
 async function keepBody (arena, rcon) {
   if (ENABLED && arena.spectating()) await rcon.send(`gamemode adventure ${arena.enemyName}`)
 }
 
-const AXE_RANGE = 4  // blocks, inside this the fighter holds its axe
-const AXE_RELEASE = 5.5  // wider than the range so it does not flip weapons at the edge
-const SLOT_ACTION = 8  // the slot head of an action (fighter.js act)
+const AXE_RANGE = 4
+const AXE_RELEASE = 5.5
+const SLOT_ACTION = 8
 const AXE_ACTION = 1
 
-// The network keeps every other choice, only its weapon is overruled up close
 function axeUpClose (fighter, action) {
   if (!ENABLED || /^opp\d+$/.test(fighter.bot.username)) return action
   const me = fighter.bot.entity
@@ -206,17 +180,16 @@ function axeUpClose (fighter, action) {
   return out
 }
 
-const SWING_CHARGE = 0.9  // the axe waits for this much charge
-const OPENING_CHARGE = 0.95  // at this charge, on target with no shield in the way, it always swings
+const SWING_CHARGE = 0.9
+const OPENING_CHARGE = 0.95
 
-const SPRINT_ACTION = 2  // the sprint and jump heads of an action (fighter.js act)
+const SPRINT_ACTION = 2
 const JUMP_ACTION = 3
-const CRIT_RANGE = 3.6  // blocks from the eyes, aimed at the enemy, where a jump can still come down on them
-const CRIT_JUMP_CHARGE = 0.6  // a jump starts falling after about 0.4 s, so the swing is charged by then
-const CRIT_FALL_TICKS = 2  // the server counts a crit after this much falling (fighter.js swing)
-const CRIT_HOLD_MAX = 5  // decisions, 0.5 s, the longest a charged swing waits for the fall
+const CRIT_RANGE = 3.6
+const CRIT_JUMP_CHARGE = 0.6
+const CRIT_FALL_TICKS = 2
+const CRIT_HOLD_MAX = 5
 
-// Close, aimed and charging, the fighter jumps. In the air it lets go of sprint, because a sprinting hit is never a crit
 function critJump (fighter, action) {
   fighter.critStart = false
   if (!ENABLED || /^opp\d+$/.test(fighter.bot.username)) return action
@@ -234,8 +207,6 @@ function critJump (fighter, action) {
   return out
 }
 
-// The axe swings only when the swing can land for real damage, on the way down when it can. A swing at a raised shield
-// stays the network's choice, including its double click, so it keeps its shield breaking
 function swingChoice (fighter, click) {
   if (!ENABLED || /^opp\d+$/.test(fighter.bot.username)) return click
   if (fighter.weapon() !== 'axe' || fighter.shieldUp || fighter.charging || fighter.drawing) return click
@@ -261,15 +232,12 @@ function swingChoice (fighter, click) {
 }
 
 const STEPS_PER_SECOND = 10
-const CLOCK_WARNING = 10  // seconds, the timer turns red from here
+const CLOCK_WARNING = 10
 
-// A double death or a round that runs out of time scores for the bot in a show match. Its saved result stays as it was
 function drawGoesToBot (result) {
   return ENABLED && (result === 'draw' || result === 'timeout')
 }
 
-// The time left before bridge.js result() calls the round. With no damage yet the short limit applies, and past the
-// normal limit the round only goes on while both fighters are low on health
 function clockText ({ steps, damaged, quietSteps, maxSteps, low }) {
   const end = !damaged ? Math.min(quietSteps, maxSteps) : steps >= maxSteps && low ? maxSteps * 1.5 : maxSteps
   const left = Math.max(0, Math.ceil((end - steps) / STEPS_PER_SECOND))
@@ -277,8 +245,6 @@ function clockText ({ steps, damaged, quietSteps, maxSteps, low }) {
   return { text: `Draw in ${Math.floor(left / 60)}:${seconds}`, warning: left <= CLOCK_WARNING }
 }
 
-// Every round goes to data/showmatch-rounds.jsonl the moment it ends, and every loss also to showmatch-losses.jsonl.
-// A failed write must never stop a fight
 function recordRound (arena, info) {
   try {
     const dir = process.env.DEMO_SHOWMATCH_DATA || path.join(__dirname, '..', 'data')
@@ -304,7 +270,6 @@ function recordRound (arena, info) {
   }
 }
 
-// When the best of 3 is decided the score goes back to 0-0 and the next match waits for go
 async function afterFight (arena, rcon, info = {}) {
   if (!ENABLED || !arena.score) return
   arena.fights = (arena.fights ?? 0) + 1
@@ -319,7 +284,6 @@ async function afterFight (arena, rcon, info = {}) {
     const { prefix: before, login: who } = identity()
     await rcon.send(`tellraw ${arena.enemyName} ${JSON.stringify({ text: `Draw, the point goes to ${before}${who}`, color: 'yellow' })}`)
   }
-  // Best of 3, the match ends as soon as one side has 2 wins
   if (Math.max(arena.score.bot, arena.score.you) < WINS_TO_TAKE_MATCH && arena.fights < FIGHTS_PER_MATCH) return
   const { bot, you } = arena.score
   const { prefix, login } = identity()

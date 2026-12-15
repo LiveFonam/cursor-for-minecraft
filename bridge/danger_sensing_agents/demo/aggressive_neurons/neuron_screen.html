@@ -347,6 +347,7 @@ function setStatus () {
 }
 
 function showValue (v) {
+  if (!META.value || v == null) return
   const [lo, hi] = META.value, f = clamp((v - lo) / (hi - lo), 0, 1)
   document.getElementById('fill').style.left = (f * 100).toFixed(1) + '%'
   document.getElementById('valueText').textContent = `${v >= 0 ? '+' : ''}${v.toFixed(2)}`
@@ -429,12 +430,16 @@ function connect () {
 window.FNNS = { frames: 0, errors: 0, rounds: null, get layout () { return L }, get frame () { return F } }
 fetch('/meta').then(r => r.json()).then(m => {
   META = m
+  if (!META.value) document.getElementById('meter').style.display = 'none'
   document.getElementById('note').textContent = `Lines are real weights times live activity, brighter and thicker is stronger. ${m.note}`
   L = layout()
   draw()
   connect()
-  pollRounds()
-  setInterval(pollRounds, 1000)
+  if (META.rounds === false) document.getElementById('post').style.display = 'none'
+  else {
+    pollRounds()
+    setInterval(pollRounds, 1000)
+  }
   setInterval(setStatus, 500)
 })
 </script>

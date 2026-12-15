@@ -6,12 +6,8 @@ const NOT_CLEARED = new Set(['end_crystal', 'strider'])
 // hostile in the game, filed under animals in the data
 const ALSO_HOSTILE = Object.freeze(['zombie_nautilus'])
 
-const TAG_EVIL = 'demo_evil'
-const TAG_EVIL_CREEPER = 'demo_evil_creeper'
 const TAG_FORCED = 'demo_forced'
 const TAG_BODY = 'demo_body'
-const TAG_EVIL_BRIDGE = 'demo_evil_bridge'
-const TAG_MOAT = 'demo_moat'
 const DEATHS = 'demo_deaths'
 
 const ARENA_Y = 100
@@ -31,9 +27,6 @@ const PILLAR_SIZES = Object.freeze([[1, 2], [2, 1], [1, 3], [3, 1], [2, 2]])
 const PILLAR_FROM_EDGE = 2      // room to walk between a pillar and the arena wall
 const PILLAR_FROM_SPAWN = 3     // open blocks kept on every side of a spawn spot
 const PILLAR_GAP = 2            // open blocks between two pillars, so nobody gets wedged
-const MOAT_IN = BASE_HALF + 4   // the moat's inner edge, past the strip a base rebuild touches
-const MOAT_OUT = MOAT_IN + 1    // two wide
-const MOAT_BANK = MOAT_OUT + 3  // the flat outer bank
 
 // What !chest puts in the base chest: a diamond pickaxe's diamonds and sticks, and the planks for a crafting table
 const CHEST_STOCK = Object.freeze([['diamond', 3], ['stick', 2], ['oak_planks', 4]])
@@ -63,7 +56,6 @@ const WORLD_RULES = Object.freeze([
   'gamerule immediate_respawn true', 'gamerule doImmediateRespawn true',
   'gamerule spawn_mobs true', 'gamerule doMobSpawning true'
 ])
-const GRIEF_RULES = Object.freeze(['gamerule mob_griefing true', 'gamerule mobGriefing true'])
 
 const purgeCommands = names => names.map(n => `kill @e[type=minecraft:${n}]`)
 
@@ -93,7 +85,7 @@ function agentKitCommands (name) {
   ]
 }
 
-// Takes the evil base and whatever a blast did back out of the ground
+// Takes the old base off its plot and fills any holes in the ground
 function clearBaseCommands (s) {
   const b = baseOf(s)
   const r = BASE_HALF + 3
@@ -107,11 +99,9 @@ function resetCommands (settings, stage, { stocked = false } = {}) {
   return [
     'time set day',
     'weather clear',
-    `kill @e[tag=${TAG_EVIL}]`,
     `kill @e[tag=${TAG_FORCED}]`,
     REMOVE_BODY,
     ...KEEP_HOSTILE.map(n => `kill @e[type=minecraft:${n},${near}]`),
-    ...moatClearCommands(stage),
     ...baseCommands(stage),
     ...(stocked ? stockCommands(stage) : []),
     `kill @e[type=minecraft:item,${near}]`,
@@ -123,55 +113,6 @@ function resetCommands (settings, stage, { stocked = false } = {}) {
     `gamemode creative ${settings.player}`,
     `tp ${settings.player} ${middleOf(p.player)} -90 0`
   ]
-}
-
-// The four strips that make a square ring, from ring a to ring b around c
-function ringBoxes (c, a, b) {
-  return [
-    [c.x - b, c.z - b, c.x + b, c.z - a],
-    [c.x - b, c.z + a, c.x + b, c.z + b],
-    [c.x - b, c.z - a + 1, c.x - a, c.z + a - 1],
-    [c.x + a, c.z - a + 1, c.x + b, c.z + a - 1]
-  ]
-}
-const fillRing = (boxes, y1, y2, block, how = '') => boxes.map(([a, b, d, e]) => `fill ${a} ${y1} ${b} ${d} ${y2} ${e} ${block}${how}`)
-
-// A moat two deep and two wide all the way around, lined so the water stays put. The marker is how a later reset knows
-function moatCommands (stage) {
-  const c = baseOf(stage)
-  const y = c.y
-  const wet = ringBoxes(c, MOAT_IN, MOAT_OUT)
-  const bank = ringBoxes(c, MOAT_OUT + 1, MOAT_BANK)
-  return [
-    `kill @e[tag=${TAG_MOAT}]`,
-    ...fillRing(ringBoxes(c, MOAT_IN, MOAT_BANK), y, y + CLEAR_HEIGHT, 'air'),
-    ...fillRing(ringBoxes(c, MOAT_IN - 1, MOAT_IN - 1), y - 3, y - 1, 'dirt', ' replace air'),
-    ...fillRing(bank, y - 3, y - 2, 'dirt', ' replace air'),
-    ...fillRing(bank, y - 1, y - 1, 'grass_block', ' replace air'),
-    ...fillRing(wet, y - 3, y - 3, 'dirt'),
-    ...fillRing(wet, y - 2, y - 1, 'water'),
-    `summon minecraft:marker ${c.x} ${y} ${c.z} {Tags:["${TAG_MOAT}"]}`
-  ]
-}
-
-// Only where !moat dug: the water goes, the ground comes back, and any hole in the bank is filled
-function moatClearCommands (stage) {
-  const c = baseOf(stage)
-  const y = c.y
-  const only = l => `execute if entity @e[tag=${TAG_MOAT}] run ${l}`
-  const wet = ringBoxes(c, MOAT_IN, MOAT_OUT)
-  return [
-    ...fillRing(wet, y - 3, y - 2, 'dirt').map(only),
-    ...fillRing(wet, y - 1, y - 1, 'grass_block').map(only),
-    ...fillRing(ringBoxes(c, MOAT_OUT + 1, MOAT_BANK), y - 1, y - 1, 'grass_block', ' replace air').map(only),
-    `kill @e[tag=${TAG_MOAT}]`
-  ]
-}
-
-function moatChunks (stage) {
-  const { x, z } = baseOf(stage)
-  const r = MOAT_BANK + 1
-  return `${x - r} ${z - r} ${x + r} ${z + r}`
 }
 
 // His body, left standing where he was while he spectates. A display entity, not a login: nothing hurts or pushes it
@@ -230,9 +171,6 @@ function doorCommands (stage) {
   ]
 }
 
-// !evil shuts the door, so the creeper has to breach a wall
-const sealCommands = stage => doorCommands(stage)
-
 function stockCommands (stage) {
   const c = baseLayout(stage).chest
   return CHEST_STOCK.map(([item, n], i) => `item replace block ${c.x} ${c.y} ${c.z} container.${i} with minecraft:${item} ${n}`)
@@ -276,38 +214,8 @@ function summonCommand (kind, p, tags) {
 const hasteCommand = name => `effect give ${name} minecraft:haste infinite 1 true`
 const endHasteCommand = name => `effect clear ${name} minecraft:haste`
 
-// The agent back on its spot in the base, facing the player
-function agentHomeCommand (name, stage) {
-  return `tp ${name} ${middleOf(spots(stage).agent)} 90 0`
-}
-
 // sunlight would burn the zombies before they do anything
 const fireproof = tag => `effect give @e[tag=${tag}] minecraft:fire_resistance infinite 0 true`
-
-function creeperCommands (stage) {
-  const { x, y, z } = baseOf(stage)
-  return [summonCommand('creeper', { x: x + BASE_HALF + 5, y, z }, [TAG_EVIL, TAG_EVIL_CREEPER])]
-}
-
-function zombieCommands (stage) {
-  const { x, y, z } = baseOf(stage)
-  const out = x + BASE_HALF + 7
-  return [
-    summonCommand('zombie', { x: out, y, z: z - 2 }, [TAG_EVIL]),
-    summonCommand('zombie', { x: out, y, z }, [TAG_EVIL]),
-    summonCommand('zombie', { x: out, y, z: z + 2 }, [TAG_EVIL]),
-    fireproof(TAG_EVIL)
-  ]
-}
-
-// The creeper put against the outside of the east wall and lit, when nothing else got it there
-function igniteCommands (stage) {
-  const { x, y, z } = baseOf(stage)
-  return [
-    `tp @e[tag=${TAG_EVIL_CREEPER},limit=1] ${x + BASE_HALF + 1.5} ${y} ${z + 0.5}`,
-    `data merge entity @e[tag=${TAG_EVIL_CREEPER},limit=1] {ignited:1b}`
-  ]
-}
 
 // A flat 20 by 20 arena. Barrier is the real wall and glass one block outside shows where it ends. Both fighters are in
 // adventure mode with nothing that can break or place a block, so the floor stays as it is
@@ -450,12 +358,15 @@ const parseHealth = reply => {
   return m ? Number(m[1]) : null
 }
 
+// Moves a player to another server: the hostname, then the port, then who goes
+const transferCommand = (to, player) => `transfer ${to.host} ${to.port} ${player}`
+
 module.exports = {
-  TAG_EVIL_BRIDGE, TAG_MOAT, MOAT_IN, MOAT_OUT, MOAT_BANK, moatCommands, moatClearCommands, moatChunks,
-  TAG_BODY, REMOVE_BODY, bodyCommand, yawToAgent, CHEST_STOCK, baseLayout, baseChunks, stockCommands, sealCommands, doorCommands,
-  WORLD_RULES, GRIEF_RULES, KEEP_HOSTILE, TAG_EVIL, TAG_EVIL_CREEPER, TAG_FORCED, DEATHS, FIGHT_KIT, PLAYER_KIT,
+  transferCommand,
+  TAG_BODY, REMOVE_BODY, bodyCommand, yawToAgent, CHEST_STOCK, baseLayout, baseChunks, stockCommands, doorCommands,
+  WORLD_RULES, KEEP_HOSTILE, TAG_FORCED, DEATHS, FIGHT_KIT, PLAYER_KIT,
   hostileToRemove, purgeCommands, spots, at, baseOf, arenaOf, agentKitCommands, resetCommands, baseCommands,
-  creeperCommands, zombieCommands, igniteCommands, arenaCommands, arenaChunks, fighterKitCommands, duelSpots, openSpot, forcedCommands,
-  parseScore, parseHealth, summonCommand, agentHomeCommand, hasteCommand, endHasteCommand, pillarLayout, pillarCommands, pillarClearCommands,
+  arenaCommands, arenaChunks, fighterKitCommands, duelSpots, openSpot, forcedCommands,
+  parseScore, parseHealth, summonCommand, hasteCommand, endHasteCommand, pillarLayout, pillarCommands, pillarClearCommands,
   mirrorPillar, blocksBetween, PILLAR_BLOCK, PILLAR_HEIGHT, PILLAR_FROM_EDGE, PILLAR_FROM_SPAWN, PILLAR_GAP
 }

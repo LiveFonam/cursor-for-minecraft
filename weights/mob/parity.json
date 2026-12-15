@@ -1,0 +1,524 @@
+{
+ "samples": 6720,
+ "tolerance": {
+  "exact": 0.0001,
+  "tickTimers": 0.1001,
+  "mobMotion": 0.15,
+  "shotSolve": 0.02,
+  "clientShare": 0.99,
+  "actionShare": 0.95
+ },
+ "levels": {
+  "formula": {
+   "groups": [
+    {
+     "group": "own body",
+     "slots": "0-11",
+     "inside": 1,
+     "largest": 0,
+     "tolerance": 0.0001,
+     "lowestSlot": 0
+    },
+    {
+     "group": "own weapon and shield",
+     "slots": "12-25",
+     "inside": 1,
+     "largest": 0,
+     "tolerance": 0.0001,
+     "lowestSlot": 12
+    },
+    {
+     "group": "aim at nearest mob",
+     "slots": "26-38",
+     "inside": 1,
+     "largest": 0,
+     "tolerance": 0.0001,
+     "lowestSlot": 26
+    },
+    {
+     "group": "nearest mob motion",
+     "slots": "39-44",
+     "inside": 1,
+     "largest": 0,
+     "tolerance": 0.0001,
+     "lowestSlot": 39
+    },
+    {
+     "group": "nearest mob state",
+     "slots": "45-60",
+     "inside": 1,
+     "largest": 0,
+     "tolerance": 0.0001,
+     "lowestSlot": 45
+    },
+    {
+     "group": "fight memory",
+     "slots": "61-67",
+     "inside": 1,
+     "largest": 0,
+     "tolerance": 0.0001,
+     "lowestSlot": 61
+    },
+    {
+     "group": "last action",
+     "slots": "68-74",
+     "inside": 1,
+     "largest": 0,
+     "tolerance": 0.0001,
+     "lowestSlot": 68
+    },
+    {
+     "group": "shot solve",
+     "slots": "75-80",
+     "inside": 1,
+     "largest": 0,
+     "tolerance": 0.0001,
+     "lowestSlot": 75
+    },
+    {
+     "group": "incoming arrows",
+     "slots": "81-92",
+     "inside": 1,
+     "largest": 0,
+     "tolerance": 0.0001,
+     "lowestSlot": 81
+    },
+    {
+     "group": "arrow pickup",
+     "slots": "93-95",
+     "inside": 1,
+     "largest": 0,
+     "tolerance": 0.0001,
+     "lowestSlot": 93
+    },
+    {
+     "group": "block rays",
+     "slots": "96-121",
+     "inside": 1,
+     "largest": 0,
+     "tolerance": 0.0001,
+     "lowestSlot": 96
+    },
+    {
+     "group": "hazard and water",
+     "slots": "122-127",
+     "inside": 1,
+     "largest": 0,
+     "tolerance": 0.0001,
+     "lowestSlot": 122
+    },
+    {
+     "group": "border and tracking",
+     "slots": "128-129",
+     "inside": 1,
+     "largest": 0,
+     "tolerance": 0.0001,
+     "lowestSlot": 128
+    },
+    {
+     "group": "mob 1",
+     "slots": "130-146",
+     "inside": 1,
+     "largest": 0,
+     "tolerance": 0.0001,
+     "lowestSlot": 130
+    },
+    {
+     "group": "mob 2",
+     "slots": "147-163",
+     "inside": 1,
+     "largest": 0,
+     "tolerance": 0.0001,
+     "lowestSlot": 147
+    },
+    {
+     "group": "mob 3",
+     "slots": "164-180",
+     "inside": 1,
+     "largest": 0,
+     "tolerance": 0.0001,
+     "lowestSlot": 164
+    },
+    {
+     "group": "mobs alive",
+     "slots": "181-181",
+     "inside": 1,
+     "largest": 0,
+     "tolerance": 0.0001,
+     "lowestSlot": 181
+    }
+   ],
+   "maskInside": 1,
+   "actions": {
+    "perHead": {
+     "forward": 1,
+     "strafe": 1,
+     "sprint": 1,
+     "jump": 1,
+     "yaw": 1,
+     "pitch": 1,
+     "attack": 1,
+     "use": 1,
+     "weapon": 1,
+     "sneak": 1,
+     "lock_aim": 1
+    },
+    "wholeAction": 1
+   }
+  },
+  "client": {
+   "groups": [
+    {
+     "group": "own body",
+     "slots": "0-11",
+     "inside": 0.9979,
+     "largest": 1,
+     "tolerance": 0.1001,
+     "lowestSlot": 10
+    },
+    {
+     "group": "own weapon and shield",
+     "slots": "12-25",
+     "inside": 1,
+     "largest": 0,
+     "tolerance": 0.0001,
+     "lowestSlot": 12
+    },
+    {
+     "group": "aim at nearest mob",
+     "slots": "26-38",
+     "inside": 1,
+     "largest": 0,
+     "tolerance": 0.0001,
+     "lowestSlot": 26
+    },
+    {
+     "group": "nearest mob motion",
+     "slots": "39-44",
+     "inside": 1,
+     "largest": 0,
+     "tolerance": 0.0001,
+     "lowestSlot": 39
+    },
+    {
+     "group": "nearest mob state",
+     "slots": "45-60",
+     "inside": 1,
+     "largest": 0,
+     "tolerance": 0.0001,
+     "lowestSlot": 45
+    },
+    {
+     "group": "fight memory",
+     "slots": "61-67",
+     "inside": 1,
+     "largest": 0,
+     "tolerance": 0.0001,
+     "lowestSlot": 61
+    },
+    {
+     "group": "last action",
+     "slots": "68-74",
+     "inside": 1,
+     "largest": 0,
+     "tolerance": 0.0001,
+     "lowestSlot": 68
+    },
+    {
+     "group": "shot solve",
+     "slots": "75-80",
+     "inside": 0.9996,
+     "largest": 0.23,
+     "tolerance": 0.02,
+     "lowestSlot": 76
+    },
+    {
+     "group": "incoming arrows",
+     "slots": "81-92",
+     "inside": 1,
+     "largest": 0,
+     "tolerance": 0.0001,
+     "lowestSlot": 81
+    },
+    {
+     "group": "arrow pickup",
+     "slots": "93-95",
+     "inside": 1,
+     "largest": 0,
+     "tolerance": 0.0001,
+     "lowestSlot": 93
+    },
+    {
+     "group": "block rays",
+     "slots": "96-121",
+     "inside": 1,
+     "largest": 0,
+     "tolerance": 0.0001,
+     "lowestSlot": 96
+    },
+    {
+     "group": "hazard and water",
+     "slots": "122-127",
+     "inside": 1,
+     "largest": 0,
+     "tolerance": 0.0001,
+     "lowestSlot": 122
+    },
+    {
+     "group": "border and tracking",
+     "slots": "128-129",
+     "inside": 1,
+     "largest": 0,
+     "tolerance": 0.0001,
+     "lowestSlot": 128
+    },
+    {
+     "group": "mob 1",
+     "slots": "130-146",
+     "inside": 0.9958,
+     "largest": 0.639,
+     "tolerance": 0.15,
+     "lowestSlot": 139
+    },
+    {
+     "group": "mob 2",
+     "slots": "147-163",
+     "inside": 0.9999,
+     "largest": 0.2994,
+     "tolerance": 0.15,
+     "lowestSlot": 156
+    },
+    {
+     "group": "mob 3",
+     "slots": "164-180",
+     "inside": 1,
+     "largest": 0.109,
+     "tolerance": 0.0001,
+     "lowestSlot": 164
+    },
+    {
+     "group": "mobs alive",
+     "slots": "181-181",
+     "inside": 1,
+     "largest": 0,
+     "tolerance": 0.0001,
+     "lowestSlot": 181
+    }
+   ],
+   "maskInside": 1,
+   "actions": {
+    "perHead": {
+     "forward": 0.9996,
+     "strafe": 0.9994,
+     "sprint": 0.9997,
+     "jump": 1,
+     "yaw": 0.999,
+     "pitch": 0.9978,
+     "attack": 1,
+     "use": 0.9997,
+     "weapon": 0.9993,
+     "sneak": 0.9996,
+     "lock_aim": 1
+    },
+    "wholeAction": 0.9942
+   }
+  },
+  "server": {
+   "groups": [
+    {
+     "group": "own body",
+     "slots": "0-11",
+     "inside": 0.9973,
+     "largest": 1,
+     "tolerance": 0.0001,
+     "lowestSlot": 5
+    },
+    {
+     "group": "own weapon and shield",
+     "slots": "12-25",
+     "inside": 1,
+     "largest": 0,
+     "tolerance": 0.0001,
+     "lowestSlot": 12
+    },
+    {
+     "group": "aim at nearest mob",
+     "slots": "26-38",
+     "inside": 0.317,
+     "largest": 2,
+     "tolerance": 0.0001,
+     "lowestSlot": 31
+    },
+    {
+     "group": "nearest mob motion",
+     "slots": "39-44",
+     "inside": 1,
+     "largest": 0,
+     "tolerance": 0.0001,
+     "lowestSlot": 39
+    },
+    {
+     "group": "nearest mob state",
+     "slots": "45-60",
+     "inside": 0.2271,
+     "largest": 2,
+     "tolerance": 0.0001,
+     "lowestSlot": 56
+    },
+    {
+     "group": "fight memory",
+     "slots": "61-67",
+     "inside": 1,
+     "largest": 0,
+     "tolerance": 0.0001,
+     "lowestSlot": 61
+    },
+    {
+     "group": "last action",
+     "slots": "68-74",
+     "inside": 1,
+     "largest": 0,
+     "tolerance": 0.0001,
+     "lowestSlot": 68
+    },
+    {
+     "group": "shot solve",
+     "slots": "75-80",
+     "inside": 0.5558,
+     "largest": 4,
+     "tolerance": 0.02,
+     "lowestSlot": 76
+    },
+    {
+     "group": "incoming arrows",
+     "slots": "81-92",
+     "inside": 1,
+     "largest": 0,
+     "tolerance": 0.0001,
+     "lowestSlot": 81
+    },
+    {
+     "group": "arrow pickup",
+     "slots": "93-95",
+     "inside": 1,
+     "largest": 0,
+     "tolerance": 0.0001,
+     "lowestSlot": 93
+    },
+    {
+     "group": "block rays",
+     "slots": "96-121",
+     "inside": 1,
+     "largest": 0,
+     "tolerance": 0.0001,
+     "lowestSlot": 96
+    },
+    {
+     "group": "hazard and water",
+     "slots": "122-127",
+     "inside": 1,
+     "largest": 0,
+     "tolerance": 0.0001,
+     "lowestSlot": 122
+    },
+    {
+     "group": "border and tracking",
+     "slots": "128-129",
+     "inside": 1,
+     "largest": 0,
+     "tolerance": 0.0001,
+     "lowestSlot": 128
+    },
+    {
+     "group": "mob 1",
+     "slots": "130-146",
+     "inside": 0.317,
+     "largest": 1.6292,
+     "tolerance": 0.0001,
+     "lowestSlot": 138
+    },
+    {
+     "group": "mob 2",
+     "slots": "147-163",
+     "inside": 0.8618,
+     "largest": 1,
+     "tolerance": 0.0001,
+     "lowestSlot": 153
+    },
+    {
+     "group": "mob 3",
+     "slots": "164-180",
+     "inside": 0.9513,
+     "largest": 1.7929,
+     "tolerance": 0.0001,
+     "lowestSlot": 169
+    },
+    {
+     "group": "mobs alive",
+     "slots": "181-181",
+     "inside": 0.9994,
+     "largest": 0.5,
+     "tolerance": 0.0001,
+     "lowestSlot": 181
+    }
+   ],
+   "maskInside": 0.9321,
+   "actions": {
+    "perHead": {
+     "forward": 0.9418,
+     "strafe": 0.9402,
+     "sprint": 0.9872,
+     "jump": 0.9771,
+     "yaw": 0.853,
+     "pitch": 0.881,
+     "attack": 0.979,
+     "use": 0.9677,
+     "weapon": 0.9257,
+     "sneak": 0.932,
+     "lock_aim": 1
+    },
+    "wholeAction": 0.6609
+   }
+  }
+ },
+ "checks": {
+  "formulaEverySlot": true,
+  "formulaActionsIdentical": true,
+  "clientEverySlot": true,
+  "clientActionHeads": true
+ },
+ "passed": true,
+ "cannotMatchOnServer": [
+  {
+   "slots": "96 to 121",
+   "why": "block rays: training had a flat floor and walls 12 blocks from the middle. A server has real terrain, so these carry values the network never saw in caves, forests and hills"
+  },
+  {
+   "slots": "128",
+   "why": "border distance: a real world has no arena wall, so it is held at the middle of the arena"
+  },
+  {
+   "slots": "8, 9, 122 to 127",
+   "why": "water and hazards: never present in training, so they are held at their training value and the network cannot react to water, lava or fire. A separate movement guard keeps it out of them"
+  },
+  {
+   "slots": "37, 38",
+   "why": "line of sight: always clear in training, so held at 1. A mob behind a wall keeps its last seen place in the mob inputs"
+  },
+  {
+   "slots": "130+9, 130+10 per mob",
+   "why": "mob motion: the simulator reads its internal velocity. A client only sees positions, every 3 ticks on a real server"
+  },
+  {
+   "slots": "130+14 per mob",
+   "why": "enderman anger: the simulator holds a provoked flag. A client reads the creepy flag, which also follows other targets"
+  },
+  {
+   "slots": "10, 46",
+   "why": "hurt timers: a client sees the hurt event a tick apart from the simulator order"
+  }
+ ],
+ "expert_sha256": "9f34fdd39f230b83cd44510240d2a0cbbd9d032068bce2622bb8b9edbf0686c1",
+ "code_sha256": "968f99852cdcc9e49e3e67cce10b50ceada88d9de8906d0d3abfa7a468ebbd0b",
+ "unverified": "No real server was used. The server level is a model of packet timing."
+}

@@ -1,5 +1,7 @@
 // A 1v1 in its own world. One command starts a private server that stays up. Each time the player types go it plays a best
-// of 3 with the same fight code as the walkthrough's !1v1, then waits for the next go.
+// of 3 with the same fight code as the walkthrough's !1v1, then waits for the next go. It takes players sent over with
+// transfer, so the walkthrough's !1v1 can bring him here when its DEMO_FIGHT_SERVER points at this server, and !back
+// sends him back between matches. !level, !stats and !rematch are in match_commands.js.
 //
 //   DEMO_PLAYER=<name> DEMO_FIGHTER_RUN=<folder> node bridge/danger_sensing_agents/demo/one_v_one.js
 //
@@ -9,6 +11,7 @@
 //   ONE_V_ONE_MEMORY        the server's largest heap (default 1G)
 //   ONE_V_ONE_PORT          the game port (default 25570)
 //   ONE_V_ONE_CONSOLE_PORT  the console port (default 25571)
+//   ONE_V_ONE_RETURN        host:port of the walkthrough's server as the player's game reaches it, for !back (unset by default)
 //
 // The fighter's settings are the walkthrough's, listed in settings.js. The Minecraft EULA is yours to accept, so this
 // never writes eula.txt and does not start without eula=true in it.
@@ -19,10 +22,13 @@ const net = require('net')
 const path = require('path')
 const { spawn } = require('child_process')
 const { Rcon } = require('../../rcon')
-const { loadSettings, missingFighterFiles } = require('./settings')
+const { loadSettings, missingFighterFiles, parseAddress } = require('./settings')
 const { DemoController } = require('./controller')
 const { spawnDuel: defaultDuel } = require('./duel')
+const { spawnDuel: aggressiveDuel } = require('./aggressive_fighter/duel')
 const scene = require('./scene')
+const { parseBackWords } = require('./words')
+const { LevelChoice, MatchTally, deathCount, entityHealth, fightRow, hearCommands, levelOfWeights, weightsFor } = require('./match_commands')
 
 const SOURCE_ROOT = path.resolve(__dirname, '..', '..', '..')
 const GAME_PORT = 25570
@@ -35,6 +41,9 @@ const START_FOOD = 9         // 4.5 of 10 bars, and sprinting stops at 3, so nob
 const PROMPT_MS = 2000
 const BETWEEN_FIGHTS_MS = 4000
 const LAST_WORD_MS = 5000
+const REMATCH_GAP_MS = 1000  // lets the last fighter's login close before the next one comes in
+const LAST_WORD_POLL_MS = 250
+const COUNTED_FIGHTS = new Set(['player', 'fighter', 'time'])
 const READY_SECONDS = 180
 const STOP_SECONDS = 30
 const WATCH_MS = 2000
@@ -71,7 +80,8 @@ function serverOptions (env = process.env) {
     java: env.ONE_V_ONE_JAVA || 'java',
     memory,
     gamePort,
-    consolePort
+    consolePort,
+    returnTo: parseAddress('ONE_V_ONE_RETURN', env.ONE_V_ONE_RETURN)
   }
 }
 
@@ -91,7 +101,8 @@ function whyNotStart (opts, read = fs.readFileSync, exists = fs.existsSync) {
   return null
 }
 
-// A flat world on this machine only. The fighter logs in without an account, so the server is offline and allow listed
+// A flat world on this machine only. The fighter logs in without an account, so the server is offline and allow listed.
+// It takes players another server sends over with transfer
 function serverProperties ({ gamePort, consolePort, password }) {
   return [
     'server-ip=127.0.0.1',
@@ -102,6 +113,7 @@ function serverProperties ({ gamePort, consolePort, password }) {
     'broadcast-rcon-to-ops=false',
     'online-mode=false',
     'white-list=true',
+    'accepts-transfers=true',
     'level-name=world',
     'level-type=minecraft\\:flat',
     `generator-settings=${FLAT_WORLD}`,
@@ -214,7 +226,39 @@ async function stopServer (server) {
 class MatchController extends DemoController {
   async finishDuel (run, outcome) {
     if (outcome === 'fighter' && this.duelRun === run) this.fighterHp = scene.parseHealth(await this.send(`data get entity ${this.s.fighterName} Health`))
+    if (this.duelRun === run && !run.stopped) await this.noteFight(run, outcome)
     return super.finishDuel(run, outcome)
+  }
+
+  healthOf (name) {
+    return this.send(`data get entity ${name} Health`).then(entityHealth)
+  }
+
+  // Both healths are read through the console as the fight starts, 16 blocks apart, so no hit can land first
+  watchFight (child) {
+    this.fightStart = null
+    const go = child.go
+    child.go = () => {
+      go.call(child)
+      this.fightStart = Promise.all([this.healthOf(this.s.player), this.healthOf(this.s.fighterName)])
+    }
+    return child
+  }
+
+  // The fight's numbers for !stats. A respawned body is back at full health, so whoever died is counted from the deaths score
+  async noteFight (run, outcome) {
+    if (!this.tally || !this.fightStart || !COUNTED_FIGHTS.has(outcome)) return
+    const [playerStart, fighterStart] = await this.fightStart
+    this.fightStart = null
+    const tap = (await run.child.stats?.()) ?? null
+    const side = async (name, before, lost) => {
+      const now = deathCount(await this.send(`scoreboard players get ${name} ${scene.DEATHS}`))
+      const died = lost ? true : now === null ? null : now > before
+      return { died, end: died === false ? await this.healthOf(name) : null }
+    }
+    const player = await side(this.s.player, run.p, outcome === 'fighter')
+    const fighter = await side(this.s.fighterName, run.f, outcome === 'player')
+    this.tally.add(fightRow({ outcome, tap, player: { start: playerStart, ...player }, fighter: { start: fighterStart, ...fighter } }))
   }
 
   // Commands can not set a player's food, so a strong hunger effect drains it and stops at the target
@@ -228,6 +272,21 @@ class MatchController extends DemoController {
       await this.sleep(50)
     }
     await this.send(`effect clear ${player} minecraft:hunger`)
+  }
+
+  // Back to the walkthrough's server, never in the middle of a match
+  async goBack () {
+    if (!this.returnTo) {
+      await this.tell('There is no way back set up here.')
+      return false
+    }
+    if (this.matchOn || this.duelRun) {
+      await this.tell('Not in the middle of a fight. Type !back once the match is over.')
+      return false
+    }
+    await this.tell('Back to the base.')
+    await this.send(scene.transferCommand(this.returnTo, this.s.player))
+    return true
   }
 
   duelReturnCommands () {
@@ -287,20 +346,26 @@ async function playMatch ({ fight, tell, wait, fighterName }) {
   return { score, result: 'draw', fights: MOST_FIGHTS }
 }
 
-// Reads the player's chat from the server's log. take() says whether he typed go since the last time it was asked
+// What the player said in chat, from the server's log
+function playerLines (text, player) {
+  return [...String(text).matchAll(new RegExp(`<${player}> (.*?)\\s*$`, 'gim'))].map(m => m[1])
+}
+
+const asked = lines => ({ go: lines.some(l => /^go$/i.test(l.trim())), back: lines.some(l => !!parseBackWords(l)) })
+
+// Reads the player's chat from the server's log. take() gives what the player said since the last time it was asked
 function chatWatch (file, player) {
   let at = fs.statSync(file).size
-  const said = new RegExp(`<${player}> go\\s*$`, 'im')
   return {
     take () {
       const size = fs.statSync(file).size
-      if (size <= at) return false
+      if (size <= at) return []
       const fd = fs.openSync(file, 'r')
       const chunk = Buffer.alloc(size - at)
       fs.readSync(fd, chunk, 0, chunk.length, at)
       fs.closeSync(fd)
       at = size
-      return said.test(chunk.toString('utf8'))
+      return playerLines(chunk.toString('utf8'), player)
     }
   }
 }
@@ -320,6 +385,16 @@ const LAST_WORDS = {
   off: 'The match was called off.'
 }
 
+// The walkthrough's settings on this server's ports. The fight is here, so it never sends its own player on
+function matchSettings (env, opts, config) {
+  return {
+    ...loadSettings({ ...env, AGENTS_HOST: '127.0.0.1', AGENTS_PORT: String(opts.gamePort), AGENTS_RCON_PORT: String(opts.consolePort) }, config),
+    stage: STAGE,
+    pillars: env.DEMO_PILLARS !== '0',
+    fightServer: null
+  }
+}
+
 async function main (env = process.env) {
   const opts = serverOptions(env)
   fs.mkdirSync(opts.dir, { recursive: true })
@@ -328,11 +403,7 @@ async function main (env = process.env) {
     console.error(blocked)
     return 2
   }
-  const settings = {
-    ...loadSettings({ ...env, AGENTS_HOST: '127.0.0.1', AGENTS_PORT: String(opts.gamePort), AGENTS_RCON_PORT: String(opts.consolePort) }),
-    stage: STAGE,
-    pillars: env.DEMO_PILLARS !== '0'
-  }
+  const settings = matchSettings(env, opts)
   const missing = missingFighterFiles(settings)
   if (missing.length) {
     console.error(`The fighter cannot run, missing: ${missing.join(', ')}. Set DEMO_FIGHTER_RUN to a trained fighter's folder.`)
@@ -375,21 +446,37 @@ async function main (env = process.env) {
     await rcon.connect()
 
     const duel = settings.duelModule ? require(settings.duelModule).spawnDuel : defaultDuel
+    const levels = new LevelChoice({
+      start: levelOfWeights(env.FIGHTER_WEIGHTS, SOURCE_ROOT),
+      canSwitch: duel === aggressiveDuel,
+      exists: level => fs.existsSync(path.resolve(SOURCE_ROOT, weightsFor(level)))
+    })
+    const tally = new MatchTally()
     const agents = { agentBot: () => null, stopAgent: async () => {}, runTask: async () => {}, holdAtBase: () => {} }
-    controller = new MatchController({ settings, rcon, agents, spawnDuel: duel, log, hostile: [] })
+    const spawnFighter = cfg => controller.watchFight(duel(levels.fightConfig(cfg)))
+    controller = new MatchController({ settings, rcon, agents, spawnDuel: spawnFighter, log, hostile: [] })
+    controller.tally = tally
     controller.stage = STAGE
+    controller.returnTo = opts.returnTo
     await controller.sendAll(worldCommands(settings))
     await controller.send(`forceload add ${scene.arenaChunks(STAGE)}`)
     for (const c of scene.arenaCommands(STAGE)) await controller.sendLoaded(c)
 
-    log(`join localhost:${opts.gamePort} as ${settings.player}, then type go in chat`)
+    const back = opts.returnTo ? `. !back goes to ${opts.returnTo.host}:${opts.returnTo.port}` : ''
+    log(`join localhost:${opts.gamePort} as ${settings.player}, or type !1v1 in the walkthrough when its DEMO_FIGHT_SERVER points here, then type go in chat${back}`)
     const P = settings.player
     const F = settings.fighterLabel ? `${settings.fighterName} - ${settings.fighterLabel}` : settings.fighterName
     const spot = scene.duelSpots(STAGE).player
     const chat = chatWatch(server.logFile, P)
+    const hear = (lines, inMatch) => hearCommands(lines, { inMatch, levels, tally, tell: text => controller.tell(text) })
 
     // he left: the fight in progress stops, and the server waits for him
     watcher = setInterval(async () => {
+      if (controller.matchOn) {
+        const lines = chat.take()
+        await hear(lines, true)
+        if (asked(lines).back) await controller.goBack()
+      }
       const run = controller.duelRun
       if (!run || isOnline(await controller.send('list'), P)) return
       if (controller.duelRun !== run) return
@@ -398,21 +485,38 @@ async function main (env = process.env) {
       run.child.stop()
     }, WATCH_MS)
 
+    let heard = []       // what the player said since the last match ended, for !back
+    let rematch = false
     for (;;) {
       let here = false
-      chat.take()
+      const lines = chat.take()
+      rematch = (await hear(lines, false)) || rematch
+      if (asked([...heard, ...lines]).back && await controller.goBack()) rematch = false
+      heard = []
       while (!closing) {
         const online = isOnline(await controller.send('list'), P)
+        if (rematch && online) break
+        rematch = false
         if (online && !here) {
           await controller.sendAll([`gamemode adventure ${P}`, `clear ${P}`, `effect give ${P} instant_health 1 3 true`, `tp ${P} ${spot.x} ${spot.y} ${spot.z} ${spot.yaw} 0`])
-          await controller.tell('Type go to start.')
+          await controller.tell(controller.returnTo ? 'Type go to start, or !back to go back.' : 'Type go to start.')
         }
         here = online
         if (online) await controller.send(`title ${P} actionbar ${JSON.stringify({ text: `Type go to fight ${F}`, color: 'aqua' })}`)
-        if (online && chat.take()) break
+        if (online) {
+          const said = chat.take()
+          const ask = asked(said)
+          const again = await hear(said, false)
+          if (ask.back) await controller.goBack()
+          else if (ask.go || again) break
+        }
         await pause(PROMPT_MS)
       }
       if (closing) return 0
+      rematch = false
+      levels.startMatch()
+      tally.begin()
+      controller.matchOn = true
       const { score, result, fights } = await playMatch({
         fight: async () => {
           controller.fighterHp = null
@@ -427,6 +531,11 @@ async function main (env = process.env) {
         wait: pause,
         fighterName: F
       })
+      // what he typed in the last moments was typed during the match
+      heard = chat.take()
+      await hear(heard, true)
+      controller.matchOn = false
+      tally.end(result)
       log(`match over after ${fights} fights: ${result}, you ${score.player}, ${F} ${score.fighter}`)
       if (result !== 'off') {
         const headline = score.player === score.fighter ? 'Match tied' : score.fighter > score.player ? `${F} wins the match` : 'You win the match'
@@ -434,7 +543,15 @@ async function main (env = process.env) {
         await controller.send(`title ${P} title ${JSON.stringify({ text: headline, color: 'gold' })}`)
       } else await controller.tell(LAST_WORDS.off)
       await controller.tell('Score reset. Type go.')
-      await pause(LAST_WORD_MS)
+      // the result stays up for a moment, unless he asks for the next match
+      const wordsEnd = Date.now() + LAST_WORD_MS
+      await pause(REMATCH_GAP_MS)
+      while (!rematch && !closing && Date.now() < wordsEnd) {
+        const said = chat.take()
+        heard.push(...said)
+        rematch = await hear(said, false)
+        if (!rematch) await pause(LAST_WORD_POLL_MS)
+      }
     }
   } catch (err) {
     log(err.message)
@@ -451,6 +568,6 @@ if (require.main === module) {
 }
 
 module.exports = {
-  GAME_PORT, CONSOLE_PORT, MOST_FIGHTS, STAGE, eulaAccepted, isOnline, matchResult, onlineNames, playMatch, serverOptions,
-  serverProperties, whyNotStart, worldCommands, MatchController
+  GAME_PORT, CONSOLE_PORT, MOST_FIGHTS, STAGE, asked, eulaAccepted, isOnline, matchResult, matchSettings, onlineNames, playMatch,
+  playerLines, serverOptions, serverProperties, whyNotStart, worldCommands, MatchController
 }

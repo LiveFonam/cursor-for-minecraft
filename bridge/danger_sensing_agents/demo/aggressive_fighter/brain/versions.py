@@ -1,12 +1,9 @@
-"""A numpy stand-in for the saved-version Player, used here only for the blocking expert inside skills.py."""
-
 import numpy as np
 
 from .strategies import N_STRATEGY_INPUTS, StrategyRuntime, Variant
 
 
 class Net:
-    """The actor: dense layers with Tanh, then one linear layer of action scores, in float32 like the original."""
 
     def __init__(self, weights, biases, nvec):
         self.weights = [np.asarray(w, dtype=np.float32) for w in weights]
@@ -35,7 +32,6 @@ class Net:
 
 
 class Player:
-    """Takes the loaded export of one saved version (see brain.load_part)."""
 
     def __init__(self, part, max_steps=600, skills=False):
         if skills:
@@ -49,7 +45,7 @@ class Player:
         self.runtime = StrategyRuntime(self.variant, max_steps) if self.variant else None
         if self.runtime:
             self.runtime.step_time = part["step_time"]
-        self.deterministic = False  # the original samples, the agreement test turns this on to compare exactly
+        self.deterministic = False
         self.rng = np.random.default_rng(part.get("seed", 0))
 
     def act(self, raw_obs, keys=None):

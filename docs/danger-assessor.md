@@ -1,12 +1,12 @@
 # Danger assessor
 
-Unit tested on the fake world, not yet tried on a live server.
+Unit tested on the fake world, and it runs in every live scene on a real server.
 
 ## What it is
 
 `bridge/danger_sensing_agents/threats.js` looks at the bot and everything around it 5 times a second (every 4 game ticks) and gives every danger a score and a response. Seven survival modes act on that report with no order needed. They pause whatever job is running, and the job carries on after, through the mode manager that already handled a fight pausing a mining job.
 
-All the judgement is in `threats.js`, and each mode only asks the report one question ("is there something to fight?"). So the scoring can be tuned, or later swapped for a small learned network, without touching the modes.
+All the assessment is in `threats.js`, and each mode only asks the report one question ("is there something to fight?"). So the scoring can be tuned, or later swapped for a small learned network, without touching the modes.
 
 ## Every danger it takes into account
 
@@ -20,7 +20,7 @@ All the judgement is in `threats.js`, and each mode only asks the report one que
 | Drowning | in water with less than 10 of 20 air | 4 to 9 | swim up |
 | Starving | food bar at 0, losing health | 5 | eat |
 | Hunger | food below 14 of 20 | 1 to 3 | eat |
-| Low food supply | **less food in the bag than the job's plan, and never less than 2 full hunger bars, 40 food points** | 0.5 to 1.5 | get more food |
+| Low food supply | **less food in the bag than the job's plan, and never less than 24 food points, a full bar and a bit** | 0.5 to 1.5 | get more food |
 | Low health | below 10 health with nothing hurting it for 3 s | up to 2 | eat to heal |
 
 Food points are counted from the bag with the game's own food values. Rotten flesh, spider eyes, poisonous potatoes, pufferfish, chorus fruit and suspicious stew don't count.
@@ -91,12 +91,12 @@ Priority order, highest first. New modes in bold:
 | **defend** | fights a player the assessor picked with the trained network |
 | eat | under 14 food whatever the danger, and under 18 while safe |
 | give, come | the owner's orders, unchanged |
-| **resupply** | under the job's food plan (at least 40 points): the agents' farm within 96 blocks first, then up to 4 rounds of hunting (each up to 3 grown animals within 24 blocks), cooking the meat when it can. A run that comes back short waits 3 minutes unless it meets an animal it can see. Deep in a job only an animal it meets starts a run, the miner turns back by itself. Not while told to `!stay` |
+| **resupply** | under the job's food plan (at least 24 points, and never more than 36): the agents' farm within 96 blocks first, then up to 4 rounds of hunting (each up to 3 grown animals within 24 blocks), cooking the meat when it can. A run that comes back short waits 3 minutes unless it meets an animal it can see. Deep in a job only an animal it meets starts a run, the miner turns back by itself. Not while told to `!stay` |
 | craft, gather, build, mine, explore, farm, follow, idle | the jobs, unchanged |
 
 The miner's own "under 10 food points, hunt 3 animals first" check is gone, because resupply runs above mining.
 
-`!danger` says the top 3 dangers in chat, for example `Dangers: creeper avoid 3.6 (5.0 blocks, coming at me, looking at me); low food supply resupply 1.3 (10 food points in the bag, want 40 (2 full hunger bars))`. The full list goes to the log.
+`!danger` says the top 3 dangers in chat, for example `Dangers: creeper avoid 3.6 (5.0 blocks, coming at me, looking at me); low food supply resupply 1.3 (10 food points in the bag, want 24 (the reserve))`. The full list goes to the log.
 
 The bot says in chat what it does:
 - "Zombie close, fighting it"
@@ -108,7 +108,7 @@ The bot says in chat what it does:
 
 ## Choices I made that you may want to change
 
-1. **"2 full hunger bars" is 40 food points.** The hunger bar holds 20 points, so 2 full bars are 40, which is 8 bread or 5 steaks. If you meant 2 drumsticks (4 points), change `FOOD_RESERVE` at the top of `threats.js`.
+1. **The reserve is 24 food points.** The hunger bar holds 20 points, so 24 is a full bar and a bit, or 3 steaks. It stops hunting above 36 points, whatever the job asks for. Change `FOOD_RESERVE` at the top of `threats.js` or `HUNT_ENOUGH` in `skills/food.js`.
 2. **Mobs get scripted melee, players get the network.** The mob fighting mode uses what the bot carries and asks the console for nothing. Defend, which now only answers players, still gets the axe kit through the server console, because the trained network only knows the axe kit's slots.
 3. **Players are never attacked first.** A non-friend player is only fought after hitting the bot. `!kill` and `!guard` do attack them.
 4. **Resupply runs even when the bot is idle or following you.** A bot that joins with an empty bag goes hunting right away. Only `!stay` holds it back.
@@ -157,7 +157,7 @@ None of this has run in the real game. Suggested checks on the bench world, usin
 2. Summon a creeper 5 blocks away. The bot backs off, then deals with it.
 3. Summon 4 zombies with the bot at 10 health. It runs.
 4. Summon an enderman. Nothing happens until it is hit.
-5. Start a bot with no food near cows. It hunts until it carries 40 points.
+5. Start a bot with no food near cows. It hunts until it carries at least 24 points.
 6. Run the live tests. `mining_proof` (no food in its kit) and `translate` (4 bread) start with a food run.
 
 ## Files

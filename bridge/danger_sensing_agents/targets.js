@@ -10,6 +10,7 @@ class Friends {
   constructor (owner, bots, extra = []) {
     this.owner = owner
     this.names = new Set([owner, ...bots, ...extra].map(n => n.toLowerCase()))
+    this.fixed = new Set(this.names)  // the owner, the bots and the configured friends never leave the list
   }
 
   has (name) {
@@ -17,6 +18,12 @@ class Friends {
   }
 
   add (name) { this.names.add(String(name).toLowerCase()) }
+
+  // Takes a player off the list. False for one who was not on it or can never leave it
+  remove (name) {
+    const n = String(name).toLowerCase()
+    return !this.fixed.has(n) && this.names.delete(n)
+  }
 
   isFriendEntity (e) {
     return !!e && e.type === 'player' && this.has(e.username)

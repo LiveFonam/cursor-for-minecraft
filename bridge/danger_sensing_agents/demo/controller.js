@@ -1,22 +1,16 @@
-// Runs the demo: one state at a time (idle, run, duel or evil), every order from the one demo player.
+// Runs the demo: one state at a time (idle, run or duel), every order from the one demo player.
 
-const { parseDemoCommand, parseCameraWords, parseAgentWords, parseHasteWords, HELP_LINES } = require('./words')
+const { parseDemoCommand, parseCameraWords, parseHasteWords, parseFightWords, HELP_LINES } = require('./words')
 const scene = require('./scene')
 const { namesOf } = require('../goal_plan')
-const { EvilRaid } = require('./evil_raid')
-const { EvilSiege } = require('./evil_siege')
-const { undoCommands } = require('./evil_moat')
 const show = require('./show')
+const { startWorldDuel, endWorldDuel, recoverWorldDuel } = require('./world_duel')
 
-const ENDS_EVIL = new Set(['reset', 'chest', 'stop', 'duel'])
 const PURGE_MS = 4000
 const CAMERA_MS = 3000
 const CAMERA_TRIES = 3
 const DUEL_POLL_MS = 1000
 const DUEL_READY_MS = 90000
-const BACKSTOP_DIRECTOR_MS = 40000
-const BACKSTOP_SCRIPT_MS = 3000
-const BLAST_WAIT_MS = 2000        // a lit creeper goes off in 1.5 seconds
 const LOAD_TRIES = 10
 const LOAD_WAIT_MS = 500
 const HANDOVER_TRIES = 12
@@ -28,16 +22,9 @@ const REAL_TIMERS = { setInterval, clearInterval, setTimeout, clearTimeout, now:
 
 class DemoController {
   // agents: agentBot(), stopAgent(), runTask(text), forgetChest(pos). spawnDuel(options) gives an emitter of 'ready' and
-  // 'exit' with go() and stop(). brain (optional) picks the evil god's plan, and without one the breach is scripted
-  constructor ({ settings, rcon, agents, spawnDuel, log = () => {}, sleep = defaultSleep, timers = REAL_TIMERS, hostile, brain = null, rng = Math.random }) {
-    this.brain = brain
+  // 'exit' with go() and stop()
+  constructor ({ settings, rcon, agents, spawnDuel, log = () => {}, sleep = defaultSleep, timers = REAL_TIMERS, hostile, rng = Math.random }) {
     this.rng = rng
-    this.raid = null
-    this.siege = null
-    this.carried = []         // every block an enderman has moved, so a reset can put it back
-    this.agentAway = false    // parked out of the world's way during !evil
-    this.evilOn = false       // set the moment !evil is typed, cleared the moment anything ends it
-    this.evilGen = 0
     this.s = settings
     this.rcon = rcon
     this.agents = agents
@@ -52,10 +39,8 @@ class DemoController {
     this.purgeTimer = null
     this.cameraTimer = null
     this.cues = []
-    this.evilTimer = null
     this.duelRun = null
     this.taskItem = null
-    this.baseIntact = false   // built by a reset and not yet hit by !evil
     this.baseLoaded = false
     this.following = false
     this.hasteOn = false
@@ -64,7 +49,6 @@ class DemoController {
     this.handFrom = 0
     this.taskCount = 1
     this.purging = false
-    this.directed = false
   }
 
   async send (command) {
@@ -107,14 +91,13 @@ class DemoController {
     await this.sendAll(scene.WORLD_RULES)
     this.purgeTimer = this.timers.setInterval(() => { this.purge().catch(() => {}) }, PURGE_MS)
     await this.enqueue(() => this.reset())
+    await this.enqueue(() => recoverWorldDuel(this))
   }
 
   close () {
     if (this.purgeTimer) this.timers.clearInterval(this.purgeTimer)
     this.purgeTimer = null
     this.clearRun()
-    this.evilOn = false
-    this.clearEvilTimer()
     this.removeBody()
     if (this.baseLoaded) this.send(`forceload remove ${scene.baseChunks(this.stage)}`)
     this.baseLoaded = false
@@ -122,7 +105,8 @@ class DemoController {
       const run = this.duelRun
       this.timers.clearInterval(run.timer)
       if (run.barTimer) this.timers.clearTimeout(run.barTimer)
-      this.sendAll([...show.clearCommands([this.s.player, this.s.fighterName]), ...scene.pillarClearCommands(this.stage, run.pillars || [])])
+      if (run.chatTimer) this.timers.clearInterval(run.chatTimer)
+      this.sendAll([...show.clearCommands([this.s.player, run.fighter ?? this.s.fighterName]), ...scene.pillarClearCommands(this.stage, run.pillars || [])])
       run.child.stop()
       this.duelRun = null
     }
@@ -149,25 +133,18 @@ class DemoController {
     if (c) {
       if (c.name === 'stop' && this.duelRun) {
         this.duelRun.stopped = true
+        if (this.duelRun.world) this.stayPut = true
         this.duelRun.child.stop()
       }
-      if (c.name === 'evil') {
-        if (this.evilOn) {
-          await this.tell('The evil god is already hunting you. A task, !reset or !stop ends it.')
-          return true
-        }
-        this.evilOn = true
-        c.gen = ++this.evilGen
-      } else if (ENDS_EVIL.has(c.name)) await this.evilOff()
       // the camera never waits in line behind a task
-      if (c.name === 'follow' || c.name === 'unfollow' || c.name === 'haste' || c.name === 'agent') await this.dispatch(c)
+      if (c.name === 'follow' || c.name === 'unfollow' || c.name === 'haste') await this.dispatch(c)
       else await this.enqueue(() => this.dispatch(c))
       return true
     }
     if (String(text).trim().startsWith('!')) return false
-    const bring = parseAgentWords(text)
-    if (bring) {
-      await this.dispatch(bring)
+    const fight = this.s.fightServer ? parseFightWords(text) : null
+    if (fight) {
+      await this.enqueue(() => this.dispatch(fight))
       return true
     }
     const camera = parseCameraWords(text)
@@ -180,7 +157,6 @@ class DemoController {
       await this.dispatch(speed)
       if (!speed.alsoTask) return true
     }
-    await this.evilOff()
     if (this.state !== 'idle') {
       await this.tell(`Busy with the ${this.state}. Type !stop first.`)
       return true
@@ -198,13 +174,7 @@ class DemoController {
       case 'follow': return this.followOn()
       case 'unfollow': return this.followOff()
       case 'stop': return this.stop()
-      case 'duel': return this.duel()
-      case 'moat': return this.moat()
-      case 'agent': return this.agentIn()
-      case 'evil': return this.evil(c.gen).catch(async err => {
-        await this.evilOff()
-        throw err
-      })
+      case 'duel': return this.s.fightServer ? this.toFightServer() : startWorldDuel(this)
       case 'mob':
       case 'animal': return this.force(c.kind)
     }
@@ -218,7 +188,6 @@ class DemoController {
     this.clearCamera()
     this.clearCues()
     this.following = false
-    this.flyingFree = false
     this.playerBack = false
     this.taskItem = null
   }
@@ -233,41 +202,12 @@ class DemoController {
     this.cues = []
   }
 
-  clearEvilTimer () {
-    if (this.evilTimer) this.timers.clearTimeout(this.evilTimer)
-    this.evilTimer = null
-    this.siege?.end()
-    this.siege = null
-    this.raid?.end()
-    this.raid = null
-  }
-
-  // Runs ahead of the queue, so nothing still in flight can bring a mob after this
-  async evilOff () {
-    if (!this.evilOn) return
-    this.evilOn = false
-    this.clearEvilTimer()
-    if (this.state === 'evil') this.state = 'idle'
-    await this.send('director stop')
-    await this.send(`kill @e[tag=${scene.TAG_EVIL}]`)
-    await this.send('time set day')
-    await this.agentBack()
-    await this.tell('The evil god is gone.')
-  }
-
   // Ends whatever is running. The state goes first, so the agent's job ending is not read as a finished task
   async quiet () {
-    const was = this.state
     this.state = 'idle'
     this.clearRun()
     await this.removeBody()
-    this.clearEvilTimer()
     if (this.duelRun) await this.endDuel('stopped')
-    if (was === 'evil') {
-      await this.send('director stop')
-      await this.send(`kill @e[tag=${scene.TAG_EVIL}]`)
-    }
-    await this.agentBack()
     await this.agents.stopAgent()
   }
 
@@ -276,66 +216,20 @@ class DemoController {
     await this.quiet()
     await this.send(`forceload add ${scene.baseChunks(this.stage)}`)
     this.baseLoaded = true
-    await this.send(`execute if entity @e[tag=${scene.TAG_MOAT}] run forceload add ${scene.moatChunks(this.stage)}`)
-    for (const c of undoCommands(this.carried)) await this.send(c)
-    this.carried = []
     for (const c of scene.resetCommands(this.s, this.stage, { stocked })) await this.sendLoaded(c)
-    this.baseIntact = true
     if (this.hasteOn) await this.send(scene.hasteCommand(this.s.agent))  // the reset clears effects
+    await this.agents.reapplyEffects?.()
     this.agents.holdAtBase?.()
     this.agents.forgetChest?.(scene.baseLayout(this.stage).chest)
     await this.tell(stocked ? 'Scene ready, the chest is stocked for a diamond pickaxe. Say a task, or !help.' : 'Scene ready. The chest is empty, !chest stocks it. Say a task, or !help.')
   }
 
-  // Digs the moat. It waits for anything running, so it never lands on a task or an attack
-  async moat () {
-    if (this.state !== 'idle') {
-      await this.tell(`Busy with the ${this.state}. Type !stop first.`)
-      return
-    }
-    await this.send(`forceload add ${scene.moatChunks(this.stage)}`)
-    for (const c of scene.moatCommands(this.stage)) await this.sendLoaded(c)
-    this.carried = []
-    await this.tell('The base has a moat now. !reset takes it away.')
-  }
-
-  // Out of the fight and out of sight, high over the base, so its view of the blocks there stays live
-  async agentOut () {
-    const b = scene.baseOf(this.stage)
-    this.agentAway = true
-    await this.send(`gamemode spectator ${this.s.agent}`)
-    if (this.agentAway) await this.send(`tp ${this.s.agent} ${b.x + 0.5} ${b.y + 40} ${b.z + 0.5}`) // evil may have ended already
-  }
-
-  async agentBack () {
-    if (!this.agentAway) return
-    this.agentAway = false
-    await this.sendAll([`gamemode survival ${this.s.agent}`, scene.agentHomeCommand(this.s.agent, this.stage)])
-  }
-
-  async agentIn () {
-    if (!this.agentAway) {
-      await this.tell('The agent is already here.')
-      return
-    }
-    await this.agentBack()
-    await this.tell('The agent is here.')
-  }
-
-  // How the attack reads the world, or null when the agent's view is not there to read
-  blockReader () {
-    try {
-      const bot = this.agents.agentBot()
-      if (!bot?.blockAt) return null
-      const { Vec3 } = require('vec3')
-      return (x, y, z) => bot.blockAt(new Vec3(x, y, z))
-    } catch {
-      return null
-    }
-  }
-
   async stop () {
+    // a fight in the world ends where it is, with everyone's game mode put back
+    const stayPut = this.stayPut || !!this.duelRun?.world
+    this.stayPut = false
     await this.quiet()
+    if (stayPut) return
     const p = scene.spots(this.stage).player
     await this.send(`gamemode creative ${this.s.player}`)
     await this.send(`tp ${this.s.player} ${p.x + 0.5} ${p.y} ${p.z + 0.5}`)
@@ -403,7 +297,6 @@ class DemoController {
       return
     }
     this.following = true
-    this.flyingFree = false
     await this.follow()
     await this.tell('You are seeing through the agent. !spec to fly free.')
   }
@@ -411,7 +304,6 @@ class DemoController {
   async followOff () {
     const was = this.following
     this.following = false
-    this.flyingFree = true
     this.clearCamera()
     if (was && this.state === 'run') await this.send(`execute as ${this.s.player} run spectate`)
     await this.tell('You are free to fly.')
@@ -424,14 +316,13 @@ class DemoController {
     await this.send(`spectate ${this.s.agent} ${this.s.player}`)
   }
 
-  // A new life is a new entity, so a follower's camera is pointed at it again, and once more in case it was too early
+  // A new life is a new entity, so a follower's camera is pointed at it again, and once more in case it was too early.
+  // A player flying free stays free
   agentSpawned () {
     // effects end with a death, so a new life gets Haste again if it is switched on
     if (this.hasteOn && this.agents.agentBot()?.health > 0) this.send(scene.hasteCommand(this.s.agent)).catch(() => {})
-    if (this.state === 'run' && !this.flyingFree) {
-      // a death during a task puts him straight into the new agent's view, unless he chose to fly free with !spec.
-      // Tried a few times, since a new body lands late
-      this.following = true
+    if (this.state === 'run' && this.following) {
+      // tried a few times, since a new body lands late
       this.clearCamera()
       let left = CAMERA_TRIES
       const again = () => {
@@ -507,76 +398,6 @@ class DemoController {
     await this.tell(`A ${kind} is by the agent.`)
   }
 
-  async evil (gen) {
-    const live = () => this.evilOn && this.evilGen === gen
-    if (!live()) return
-    await this.quiet()
-    if (!live()) return
-    this.state = 'evil'
-    const P = this.s.player
-    await this.sendAll([...scene.GRIEF_RULES, 'time set midnight'])
-    if (!live()) return
-    // the base he already stands in, unless a blast has hit it since the last reset
-    if (!this.baseIntact) await this.sendAll(scene.baseCommands(this.stage))
-    this.baseIntact = false
-    await this.sendAll(scene.sealCommands(this.stage))
-    if (!live()) return
-    const home = scene.spots(this.stage).player
-    await this.sendAll([`gamemode survival ${P}`, `tp ${P} ${home.x + 0.5} ${home.y} ${home.z + 0.5} -90 0`,
-      `effect give ${P} instant_health 1 3 true`, `effect give ${P} saturation 1 20 true`])
-    this.agents.holdAtBase?.()
-    await this.agentOut()
-    if (!live()) return
-    const raid = this.raid = new EvilRaid(this, this.brain)
-    const blockAt = this.blockReader()
-    if (blockAt) {
-      const siege = this.siege = new EvilSiege(this, this.brain, raid, blockAt)
-      if (await siege.prepare()) {
-        if (!live()) return
-        siege.done = siege.run().catch(err => this.log(`evil: ${err.message}`))
-        await this.tell('Night falls. The evil god is coming for you. A task, !reset or !stop ends it.')
-        return
-      }
-      if (!live() || this.siege !== siege) return
-      this.siege = null
-      this.log('evil: no checked way in, using the scripted breach')
-    }
-    await this.scriptedBreach(raid, live)
-  }
-
-  // One blast and one rush, for when the world cannot be read
-  async scriptedBreach (raid, live) {
-    const P = this.s.player
-    await raid.open()
-    if (this.raid !== raid) return
-    await raid.summonCreeper()
-    const directed = /^director:/i.test((await this.send('director status')).trim())
-    if (this.raid !== raid) return
-    this.directed = directed
-    if (directed) {
-      await raid.summonZombies()
-      if (this.raid !== raid) return
-      await this.send(`director start ${P}`)
-      raid.watch()
-    }
-    this.log(directed ? 'evil: the director has the mobs' : 'evil: no director on this server, using the scripted breach')
-    this.evilTimer = this.timers.setTimeout(() => this.backstop().catch(() => {}),
-      directed ? BACKSTOP_DIRECTOR_MS : BACKSTOP_SCRIPT_MS)
-    if (live()) await this.tell('Night falls. The evil god is coming for you. A task, !reset or !stop ends it.')
-  }
-
-  // The creeper is still walking around: it goes off at the wall now
-  async backstop () {
-    this.evilTimer = null
-    const raid = this.raid
-    if (this.state !== 'evil' || !raid) return
-    const alive = await this.send(`execute if entity @e[tag=${scene.TAG_EVIL_CREEPER}]`)
-    if (/passed/i.test(alive)) await raid.ignite()
-    if (this.directed) return
-    await this.sleep(BLAST_WAIT_MS)
-    await raid.invade()
-  }
-
   deaths (name) {
     return this.send(`scoreboard players get ${name} ${scene.DEATHS}`).then(scene.parseScore)
   }
@@ -586,6 +407,29 @@ class DemoController {
     return m ? m[1].toLowerCase() : null
   }
 
+  // The 1v1 has its own server: everything here stops, he stands at his spot with no effects, then goes over
+  async toFightServer () {
+    const P = this.s.player
+    await this.quiet()
+    this.agents.holdAtBase?.()
+    await this.playerToBase()
+    await this.send(`effect clear ${P}`)
+    await this.tell('Off to the 1v1 server. Type go there to start.')
+    const reply = await this.send(scene.transferCommand(this.s.fightServer, P))
+    this.log(`1v1 server: ${reply.trim() || 'no reply'}`)
+    if (/unknown|incorrect|no player|expected/i.test(reply)) await this.tell(`Could not move you: ${reply.trim()}`)
+  }
+
+  // On the way out, a fight in the world still hands everything back
+  async finishWorldDuel () {
+    const run = this.duelRun
+    if (!run?.world) return
+    run.stopped = true
+    run.child.stop()
+    await this.enqueue(() => this.finishDuel(run, 'stopped'))
+  }
+
+  // The arena fight of the separate match server
   async duel () {
     await this.quiet()
     this.state = 'duel'
@@ -656,8 +500,13 @@ class DemoController {
     })
     if (food) await food.catch(() => {})
     if (!counted || this.duelRun !== run) return
+    this.startFightClock(run)
+  }
+
+  // The count is over: the fighter goes, and the fight runs until a death or the time limit
+  startFightClock (run) {
     run.barTimer = this.timers.setTimeout(() => { this.send(`bossbar remove ${show.BAR}`).catch(() => {}) }, show.FIGHT_TEXT_MS)
-    child.go()
+    run.child.go()
     run.deadline = this.timers.now() + this.s.fightSeconds * 1000
     run.timer = this.timers.setInterval(() => {
       if (run.polling || this.duelRun !== run) return
@@ -667,7 +516,7 @@ class DemoController {
   }
 
   async duelTick (run) {
-    const [p, f] = [await this.deaths(this.s.player), await this.deaths(this.s.fighterName)]
+    const [p, f] = [await this.deaths(this.s.player), await this.deaths(run.fighter ?? this.s.fighterName)]
     if (this.duelRun !== run) return
     if (p > run.p) await this.enqueue(() => this.finishDuel(run, 'fighter'))
     else if (f > run.f) await this.enqueue(() => this.finishDuel(run, 'player'))
@@ -691,6 +540,7 @@ class DemoController {
   async endDuel (outcome) {
     const run = this.duelRun
     if (!run) return
+    if (run.world) return endWorldDuel(this, run, outcome)
     this.duelRun = null
     if (run.timer) this.timers.clearInterval(run.timer)
     if (run.barTimer) this.timers.clearTimeout(run.barTimer)

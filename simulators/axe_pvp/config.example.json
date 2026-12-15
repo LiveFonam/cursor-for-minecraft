@@ -1,0 +1,7 @@
+{
+  "host": "localhost",
+  "port": 25565,
+  "rcon_port": 25575,
+  "rcon_password": "change-me",
+  "version": "1.21.11"
+}

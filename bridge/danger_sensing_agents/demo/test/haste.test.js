@@ -102,7 +102,7 @@ test('saying use haste does not start a task, and a task with haste does both', 
   assert.deepEqual(tasks, ['make me a diamond pickaxe with haste'])
 })
 
-test('a death during a task puts him in the new agent\'s view, and it retries', async () => {
+test('a death during a task leaves him flying free, and a follower gets the new view with retries', async () => {
   const sent = []
   const pending = []
   const rcon = { send: async c => { sent.push(c); return '' } }
@@ -114,6 +114,12 @@ test('a death during a task puts him in the new agent\'s view, and it retries', 
   await c.taskStarted('diamond_pickaxe')
   assert.ok(!sent.includes('spectate Agent1 Viewer'))
   pending.length = 0
+  await c.agentSpawned()
+  assert.ok(!sent.includes('spectate Agent1 Viewer'), 'he did not ask for the agent\'s view')
+  assert.equal(c.following, false)
+  assert.equal(pending.length, 0)
+  await c.handle('!pov', 'Viewer')
+  sent.length = 0
   bot.health = 0
   await c.agentSpawned()
   assert.ok(!sent.includes('spectate Agent1 Viewer'), 'not onto a dead body')

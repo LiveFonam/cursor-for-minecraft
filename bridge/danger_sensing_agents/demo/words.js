@@ -9,12 +9,20 @@ const HELP_LINES = Object.freeze([
   '!chest: the same, with the chest stocked for a diamond pickaxe',
   '!pov: during a task, see through the agent\'s eyes. !spec to go back to flying free',
   '!haste [on|off]: give the agent Haste for faster mining, or take it away',
-  '!1v1: fight the trained axe fighter in the arena',
-  '!evil: night falls and the mobs nearby attack your base, until a task, !reset or !stop',
-  '!moat: dig a water moat around the base. !reset takes it away',
-  '!agent: bring the agent back during !evil (or say: spawn the agent)',
+  '!1v1: fight the agent right where you stand. With a fight server set, it takes you there (or say: fight me), and !back there brings you here',
   `!mob [${MOBS.join('|')}]: send a mob at the agent`,
   `!animal [${ANIMALS.join('|')}]: put an animal by the agent`,
+  '!stance [kill|defend|defendall|mobs|passive]: what the agent fights on its own (default defend)',
+  '!spare [player], !unspare [player]: keep a player safe from the agent, or end that. !spare alone lists them',
+  '!escort <player>|off: follow one player and protect them',
+  '!patrol [radius]: walk around this spot, fighting by the stance',
+  '!retreat <health>|off: back off from a fight at or below that health',
+  '!goto <x> <y> <z>, !sethome, !home: walk there, remember a home, walk back to it',
+  '!bag, !equip <item>: say what it carries, hold or wear an item',
+  '!giveme <item> [count], !drop <item> [count]: hand you an item, or drop it',
+  '!store [item], !take <item> [count]: put items in a chest nearby, or take them out',
+  '!light [radius]: place its torches around the area',
+  '!nightvision [on|off]: give the agent Night Vision, or take it away',
   '!stop: stop everything and go back to the base',
   '!help: this list',
   'Or say a task in plain words: make me an iron pickaxe'
@@ -45,9 +53,6 @@ function parseDemoCommand (text) {
       return arg === undefined ? { name: 'haste' } : { name: 'haste', on: arg === 'on' }
     }
     case '1v1': return noArgs('duel')
-    case 'evil': return noArgs('evil')
-    case 'moat': return noArgs('moat')
-    case 'agent': return noArgs('agent')
     case 'stop': return noArgs('stop')
     case 'help': return noArgs('help')
     case 'mob':
@@ -74,15 +79,6 @@ function parseCameraWords (text) {
   return null
 }
 
-// Plain words asking for the agent, like "spawn the agent" or "bring the bot back". Anything longer is a task
-const BRING_AGENT = /^(please |can you |could you )*(spawn|bring|summon|call|get)( in| back)? (the |my |your )?(agent|bot)( back| here| in| over)?( please)?[.!]*$/
-
-function parseAgentWords (text) {
-  const line = String(text ?? '').trim().toLowerCase()
-  if (!line || line.startsWith('!') || TASK_THING.test(line)) return null
-  return BRING_AGENT.test(line) ? { name: 'agent' } : null
-}
-
 // Plain words about Haste, like "use haste" or "turn off haste". A line that also asks for something stays a task too
 const FASTER = /\b(mine|dig|mining|digging) (a lot |way |much )?faster\b/
 const HASTE_OFF = /\b(off|stop|no|without|remove|disable|lose|drop|don'?t|quit|end)\b/
@@ -93,4 +89,22 @@ function parseHasteWords (text) {
   return { name: 'haste', on: !HASTE_OFF.test(line), alsoTask: TASK_THING.test(line) }
 }
 
-module.exports = { parseDemoCommand, parseCameraWords, parseAgentWords, parseHasteWords, HELP_LINES, MOBS, ANIMALS }
+// Plain words asking for the 1v1, like "let's fight" or "take me to the fight". Only short lines, so "fight the zombie"
+// stays a task
+const FIGHT = /^((please|ok|okay|alright|now|hey|yo),? )*(let['’]?s (go )?(fight|1v1|duel|pvp)|(fight|1v1|duel) me|take me to the (fight|1v1|duel|arena)( server)?)( now| please)?[.!?]*$/
+
+function parseFightWords (text) {
+  const line = String(text ?? '').trim().toLowerCase()
+  return line && !line.startsWith('!') && FIGHT.test(line) ? { name: 'duel' } : null
+}
+
+// On the 1v1 server: !back, or words like "back to the base" or "take me back"
+const BACK = /^((please|ok|okay|alright),? )*(go |take me |send me |bring me )?back( to (the |my )?(base|walkthrough|demo))?( now| please)?[.!?]*$/
+
+function parseBackWords (text) {
+  const line = String(text ?? '').trim().toLowerCase()
+  if (line.startsWith('!')) return line === '!back' ? { name: 'back' } : null
+  return BACK.test(line) ? { name: 'back' } : null
+}
+
+module.exports = { parseDemoCommand, parseCameraWords, parseHasteWords, parseFightWords, parseBackWords, HELP_LINES, MOBS, ANIMALS }
