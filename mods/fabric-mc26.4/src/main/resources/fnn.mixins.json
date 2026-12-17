@@ -1,0 +1,10 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "fnn.mixin",
+  "compatibilityLevel": "JAVA_25",
+  "mixins": ["ConnectionAccessor", "ArrowAccessor", "PacketTapMixin", "GameListenerInvoker", "AdvancementsMixin"],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

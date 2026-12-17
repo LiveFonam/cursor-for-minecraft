@@ -1,0 +1,67 @@
+plugins {
+    id 'net.fabricmc.fabric-loom-remap' version "${loom_version}"
+}
+
+// 0.1.0+mc1.21.11: the jar name and the version Fabric shows both say which Minecraft it is for
+version = "${project.mod_version}+mc${project.minecraft_version}"
+group = project.maven_group
+
+base {
+    archivesName = project.archives_base_name
+}
+
+loom {
+    // The bots live on the server, so only the server jar is needed. Halves the setup work.
+    serverOnlyMinecraftJar()
+}
+
+dependencies {
+    minecraft "com.mojang:minecraft:${project.minecraft_version}"
+    // Mojang's own names, the same names Minecraft 26.x ships unobfuscated, so the port to 26.x is mostly API changes
+    mappings loom.officialMojangMappings()
+    modImplementation "net.fabricmc:fabric-loader:${project.loader_version}"
+    // Only the Fabric API modules the mod uses (commands and server lifecycle)
+    modImplementation fabricApi.module("fabric-api-base", project.fabric_api_version)
+    modImplementation fabricApi.module("fabric-command-api-v2", project.fabric_api_version)
+    modImplementation fabricApi.module("fabric-lifecycle-events-v1", project.fabric_api_version)
+    modImplementation fabricApi.module("fabric-entity-events-v1", project.fabric_api_version)
+    modImplementation fabricApi.module("fabric-networking-api-v1", project.fabric_api_version)
+}
+
+// The names in gradle.properties fill fabric.mod.json and fnn/names.properties, so a rename is one edit and a rebuild
+def namesProps = [
+    "version": project.version,
+    "mod_id": project.mod_id,
+    "mod_name": project.mod_name,
+    "mod_description": project.mod_description,
+    "mod_license": project.mod_license,
+    "command_root": project.command_root,
+    "bot_name_easy": project.bot_name_easy,
+    "bot_name_medium": project.bot_name_medium,
+    "bot_name_hard": project.bot_name_hard,
+]
+
+processResources {
+    inputs.properties namesProps
+    filesMatching(["fabric.mod.json", "fnn/names.properties"]) {
+        expand namesProps
+    }
+}
+
+// The licence text goes into the jar
+jar {
+    def modId = project.mod_id
+    from("LICENSE") {
+        rename { "LICENSE_${modId}" }
+    }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    it.options.release = 21
+    it.options.encoding = 'UTF-8'
+}
+
+java {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+}
