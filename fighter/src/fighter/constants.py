@@ -41,6 +41,11 @@ KNOCKBACK_ENCHANT_STRENGTH = 0.5
 KNOCKBACK_VERTICAL_CAP = 0.4
 KNOCKBACK_FROM_SERVER_COPY = True
 MINEFLAYER_KNOCKBACK_DELAY = 1
+# Share of melee hits whose knockback first moves the victim 0, 1 and 2 ticks after the hit, read directly (the first
+# attacker tick after the hit at which the still victim has moved) from 133 real hits with mineflayer clients on the
+# bench PC: 52, 35, 10 of 97 in the fight recording (Paper), 13, 4, 1 of 18 on a clean Paper 1.21.11 and
+# 8, 6, 4 of 18 on the vanilla 1.21.11 server jar, 73, 45, 15 in all (adapters/landing_split.py in the physics bench).
+KNOCKBACK_DELAY_SPLIT = (0.55, 0.34, 0.11)
 ATTACKER_SLOWDOWN = 0.6
 SHIELD_KNOCKBACK = 0.5
 SAFE_FALL = 3.0
@@ -51,6 +56,17 @@ FEATHER_FALLING_POINTS = 3.0
 # from the fifth tick after it.
 SHIELD_RAISE_TICKS = 6
 SHIELD_DISABLE_TICKS = 100
+# Share of raises that block one tick sooner, from the fourth tick after the press. The server counts its own ticks
+# between the raise packet and the hit packet (5 needed), and two clients' packets reach it on timers with their own
+# phase and jitter, so a hit sent 4 client ticks after the raise met 5 server ticks in 6 of 17 real runs (physics bench
+# 2 of 5 on the bench, 2 of 6 on a clean Paper 1.21.11, 2 of 6 on the vanilla 1.21.11 server jar). Each
+# raise draws its own phase.
+SHIELD_FAST_RAISE_CHANCE = 0.35
+# Attack charge phase (opt in, SimConfig.charge_phase or FIGHTER_CHARGE_PHASE=1). The server counts its own ticks of
+# charge between the swing that reset it and the hit packet, so a hit sent k client ticks after the swing met k - 1,
+# k or k + 1 server ticks. Shares of -1, 0 and +1 ticks from the c4m-fidelity check (k = 2 to 12, 132
+# hits: Paper 8, 51, 7 and the vanilla server jar 14, 28, 24, the one +2 counted as +1).
+CHARGE_PHASE_SPLIT = (0.167, 0.598, 0.235)
 
 # Arrows.
 ARROW_GRAVITY = 0.05

@@ -28,7 +28,7 @@ from .opponents import OpponentPool
 from .uhc import UHC_CONTACT, UhcKitRules, UhcVecEnv
 from .uhc_checks import every_missing_choice, network_missing
 from .uhc_drills import DRILLS, PASS_RATE, run_drill
-from .uhc_net import build_uhc_model
+from .uhc_net import build_uhc_model, load_uhc_model
 from .opponents import LEAGUE, OPEN_SOURCE_BOTS
 from .uhc_opponents import UHC_FIGHT_MIX, UHC_SCRIPTED, register as register_ladder, unregister as unregister_ladder
 from .uhc_stats import fight_env, replay_fights
@@ -86,8 +86,11 @@ def train_drill(name: str, steps: int, n_envs: int = 32, seed: int = 7, out: str
     else:
         model = build_uhc_model(env, seed=seed, n_steps=128, batch_size=1024)
     started = time.monotonic()
+    before = int(model.num_timesteps)
     model.learn(steps, reset_num_timesteps=False)
     elapsed = time.monotonic() - started
+    # SB3 finishes whole rollouts, so the steps done can pass the steps asked for: the rate counts the steps done.
+    done_steps = int(model.num_timesteps) - before
     score = held_out_score(model, name)
     row = {
         "drill": name,
@@ -95,7 +98,8 @@ def train_drill(name: str, steps: int, n_envs: int = 32, seed: int = 7, out: str
         "total_steps": int(model.num_timesteps),
         "held_out": round(score, 4),
         "passed": score >= PASS_RATE,
-        "steps_per_second": round(steps / max(elapsed, 1e-6), 1),
+        "steps_done": done_steps,
+        "steps_per_second": round(done_steps / max(elapsed, 1e-6), 1),
         "illegal_items": int(env.hands.illegal_items[0]),
         "illegal_weapons": int(env.hands.illegal_weapons[0]),
     }
@@ -210,7 +214,8 @@ def train_mix(
     row = {
         "seed": seed,
         "steps": steps,
-        "steps_per_second": round(steps / max(elapsed, 1e-6), 1),
+        "steps_done": int(model.num_timesteps),
+        "steps_per_second": round(int(model.num_timesteps) / max(elapsed, 1e-6), 1),
         "wide": wide,
         "parameters": sum(p.numel() for p in model.policy.parameters()),
         "held_out": {name: round(held_out_score(model, name), 4) for name in DRILLS},
@@ -408,8 +413,13 @@ def train_fight(
     mix: dict[str, float] | None = None,
     league: float = 0.0,
     kit_rules=None,
+    device: str | None = "auto",
+    act_device: str | None = None,
 ) -> dict:
     """Train in full UHC rounds with random kits, resumable, checkpointed and watched for farming.
+
+    `device` is where the PPO update runs ("auto": the GPU when torch sees one) and `act_device` where the rollouts
+    are acted (None: the same device). The 12 heads go through the fused masked distribution (uhc_net).
 
     A fighter good enough to beat the strongest opponent needs far more decisions than 1 sitting,
     and the axe line took 1,264 million of them. So this loads an earlier model when resume names
@@ -446,14 +456,15 @@ def train_fight(
         print_event("farm reports go to a temporary folder", 0, folder=str(farm_folder / "farm"))
     watcher = FightWatcher(farm_folder, env, FIGHT_MIX, watch_settings, world_cache, make_replay)
     if resume:
-        model = MaskablePPO.load(resume, env=env, device="cpu")
+        model = load_uhc_model(resume, env=env, device=device, act_device=act_device)
         watcher.watch.restore(load_farm_state(folder, Path(resume).parent))
         print(json.dumps({
             "resumed": str(resume), "steps_so_far": int(model.num_timesteps),
             "farm": watcher.summary()["confirmed"],
         }), flush=True)
     else:
-        model = build_uhc_model(env, seed=seed, wide=wide)
+        model = build_uhc_model(env, seed=seed, wide=wide, device=device, act_device=act_device)
+    print(json.dumps({"learner": str(model.device), "acting": str(model.act_device or model.device)}), flush=True)
     if league > 0.0:
         # Seed the league with the fighter as it starts, or the first chunk is not self play at all.
         # `_act_league` falls back to `swinger` for any arena whose snapshot index is -1, so with an empty
@@ -464,6 +475,7 @@ def train_fight(
                           "seeded": True}), flush=True)
     callback = LedgerDrain(watcher)
     started = time.monotonic()
+    first_step = int(model.num_timesteps)
     done = 0
     while done < steps:
         chunk = min(save_every, steps - done)
@@ -484,16 +496,18 @@ def train_fight(
         print(json.dumps({
             "checkpoint": at, "this_run": done,
             "win_rate": round(env.win_rate(), 4),
-            "steps_per_second": round(done / max(time.monotonic() - started, 1e-6), 1),
+            # SB3 finishes whole rollouts, so count the steps done rather than the steps asked for
+            "steps_per_second": round((at - first_step) / max(time.monotonic() - started, 1e-6), 1),
             "fights": env.fights,
             "farm": watcher.summary(),
         }), flush=True)
     elapsed = time.monotonic() - started
     row = {
         "steps": steps,
+        "steps_done": int(model.num_timesteps) - first_step,
         "total_steps": int(model.num_timesteps),
         "win_rate": round(env.win_rate(), 4),
-        "steps_per_second": round(steps / max(elapsed, 1e-6), 1),
+        "steps_per_second": round((int(model.num_timesteps) - first_step) / max(elapsed, 1e-6), 1),
         "illegal_items": int(env.hands.illegal_items[0]),
         "illegal_weapons": int(env.hands.illegal_weapons[0]),
         "fights": env.fights,
@@ -578,6 +592,8 @@ def main() -> None:
     parser.add_argument("--envs", type=int, default=32)
     parser.add_argument("--seed", type=int, default=7)
     parser.add_argument("--threads", type=int, default=1)
+    parser.add_argument("--device", default="auto", help="where the PPO update of --fight runs: auto, cuda or cpu")
+    parser.add_argument("--act-device", default=None, help="where --fight acts its rollouts, default the same device")
     parser.add_argument("--resume", default=None, help="a fight.zip to continue from, keeping its step count")
     parser.add_argument("--save-every", type=int, default=1_000_000, help="checkpoint this often")
     parser.add_argument("--experts", default=None,
@@ -598,7 +614,7 @@ def main() -> None:
     # 1.0 out of about 16, so roughly 6 per cent of rounds, and it is the opponent the fighter does worst
     # against by a wide margin: 39.8 per cent of decided rounds through the melee slot against 100.0 for
     # the mineflayer fighter, 92.6 for `pvp_sweat` and 88.6 for the strafer, over 2 seeds at 125 rounds a
-    # case. The goal asks for a floor, beat any scripted fighter we make, and four separate hand written
+    # case. His goal asks for a floor, beat any scripted fighter we make, and four separate hand written
     # rules each lifted some opponents while dropping others and never moved that floor. A floor that no
     # fixed rule reaches is a training weight question, and this is the knob for it.
     parser.add_argument(
@@ -617,7 +633,7 @@ def main() -> None:
     # When it fights SynthSarcasm the ground is flat. The copy of its network only knows a
     # flat floor, so a run with synth in --focus trains every round on uhc.flat_world()
     parser.add_argument("--flat", action="store_true", help="train every round on uhc.flat_world(), flat ground")
-    # The tier test UHC kit (uhc.TIER_KIT_RULES), fixed counts and a crossbow, instead of random kits
+    # the tier test UHC kit (uhc.TIER_KIT_RULES), fixed counts and a crossbow, instead of random kits
     parser.add_argument("--tier-kit", action="store_true", help="deal uhc.TIER_KIT_RULES, the tier test UHC kit")
     parser.add_argument("--out", default=None)
     parser.add_argument("--world-cache", default=None)
@@ -636,7 +652,8 @@ def main() -> None:
                                      mix=_focus_mix(args.focus),
                                      league=args.league,
                                      base=_flat_base(args.flat),
-                                     kit_rules=_tier_rules(args.tier_kit))), flush=True)
+                                     kit_rules=_tier_rules(args.tier_kit),
+                                     device=args.device, act_device=args.act_device)), flush=True)
     if args.drill is not None:
         names = list(DRILLS) if args.drill == "all" else args.drill.split(",")
         for name in names:

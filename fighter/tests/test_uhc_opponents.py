@@ -178,7 +178,10 @@ def test_tower_archer_is_scripted_but_outside_the_ladder():
     assert "tower_archer" in U.UHC_SCRIPTED
     assert "tower_archer" not in NAMES
     assert "tower_archer" not in U.UHC_LADDER_MIX
-    assert set(U.UHC_SCRIPTED) == set(NAMES) | {"tower_archer"}
+    # The hazard scenarios and the Dominance clone are scripted opponents outside the ladder too.
+    others = {"tower_archer", "dominance", "dominance_machine"} | set(U.HAZARD_SCRIPTED)
+    assert not others & set(NAMES)
+    assert set(U.UHC_SCRIPTED) == set(NAMES) | others
 
 
 def test_register_adds_the_rungs_and_returns_a_mix_the_pool_can_read():
@@ -327,10 +330,11 @@ def test_the_rod_rung_hooks_the_fighter_and_reels_it_in(world):
         assert seen["used"][I.ROD] >= 2
         assert seen["hooked"]
         assert seen["reeled"]
-        # The fighter does nothing, so the reel is the only force that can move it
-        # on the decision the hook comes off. Unbreaking 3 makes the durability
-        # cost a coin flip, so the cost is only allowed to drop.
-        assert seen["pull_move"] > 0.05
+        # The fighter does nothing, so the reel is the only force that could move it
+        # on the decision the hook comes off. The reel moves only the server's copy
+        # (18 of 18 real reels left the hooked player where it stood), so it stays put.
+        # Unbreaking 3 makes the durability cost a coin flip, so the cost is only allowed to drop.
+        assert seen["pull_move"] < 0.05
         assert int(env.sim.items.rod_left[0, 1]) <= left
     finally:
         env.close()

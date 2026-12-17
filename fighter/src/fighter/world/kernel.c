@@ -775,7 +775,11 @@ static int is_hole(const Arena *a, int x, int y, int z, int k) {
 static int replace_ok(const Arena *a, int x, int y, int z, int k, int down) {
     uint16_t c = aget(a, x, y, z);
     int id = c & 0xFF;
-    if ((id != B_WATER && id != B_LAVA) || id == k) return 1;
+    if (id != B_WATER && id != B_LAVA) return 1;
+    /* A fluid never flows down into its own kind (WaterFluid and LavaFluid canBeReplacedWith), so a source whose
+       cell below already holds its fluid spreads to the sides instead. Measured on Paper 1.21.11: water
+       emptied behind a player's head flowed down, then 5 ticks later also sideways into the web at head height. */
+    if (id == k) return !down;
     if (id == B_WATER) return down && k == B_LAVA;
     return famt(c) >= 4 || (aget(a, x, y + 1, z) & 0xFF) == B_LAVA;
 }
@@ -893,7 +897,7 @@ static void fluid_tick(Arena *a, int x, int y, int z) {
 }
 
 /* Flow direction of a fluid cell. Model 0 is vanilla and model 1 reverses the ledge test. */
-static void flow_vector(const Arena *a, int x, int y, int z, double *out) {
+static void flow_vector_model(const Arena *a, int model, int x, int y, int z, double *out) {
     uint16_t c = aget(a, x, y, z);
     int k = fkind(c);
     out[0] = out[1] = out[2] = 0;
@@ -906,7 +910,7 @@ static void flow_vector(const Arena *a, int x, int y, int z, double *out) {
         double h = nk ? famt(n) / 9.0 : 0.0, push = 0.0;
         if (h == 0.0) {
             int blocks = (FLAGS[n & 0xFF] & F_SOLID) != 0;
-            if (a->client_model ? blocks : !blocks) {
+            if (model ? blocks : !blocks) {
                 uint16_t lower = aget(a, x + SX[d], y - 1, z + SZ[d]);
                 if (fkind(lower) == k && famt(lower) > 0) push = own - (famt(lower) / 9.0 - 8.0 / 9.0);
             }
@@ -932,6 +936,10 @@ static void flow_vector(const Arena *a, int x, int y, int z, double *out) {
     }
     double l = sqrt(fx * fx + fy * fy + fz * fz);
     if (l > 0) { out[0] = fx / l; out[1] = fy / l; out[2] = fz / l; }
+}
+
+static inline void flow_vector(const Arena *a, int x, int y, int z, double *out) {
+    flow_vector_model(a, a->client_model, x, y, z, out);
 }
 
 /* Height of the fluid surface in a cell, from 0 to 1. */
@@ -1052,14 +1060,21 @@ static double clip_axis(const Arena *a, const AABB *b, int axis, double d) {
     return d;
 }
 
-static void sweep(const Arena *a, AABB *b, const double *d, double *moved) {
+static void sweep(const Arena *a, int model, AABB *b, const double *d, double *moved) {
     moved[1] = clip_axis(a, b, 1, d[1]);
     shift(b, 1, moved[1]);
-    int first = (!a->client_model && fabs(d[0]) < fabs(d[2])) ? 2 : 0, second = 2 - first;
+    int first = (!model && fabs(d[0]) < fabs(d[2])) ? 2 : 0, second = 2 - first;
     moved[first] = clip_axis(a, b, first, d[first]);
     shift(b, first, moved[first]);
     moved[second] = clip_axis(a, b, second, d[second]);
     shift(b, second, moved[second]);
+}
+
+static void collide_model(const Arena *a, int model, const double *pos, double w, double h, const double *d,
+                          int was_ground, double step, double *out, uint8_t *contact, uint8_t *ground);
+static inline void collide_one(const Arena *a, const double *pos, double w, double h, const double *d,
+                               int was_ground, double step, double *out, uint8_t *contact, uint8_t *ground) {
+    collide_model(a, a->client_model, pos, w, h, d, was_ground, step, out, contact, ground);
 }
 
 static inline AABB body_box(const double *pos, double w, double h) {
@@ -1069,18 +1084,18 @@ static inline AABB body_box(const double *pos, double w, double h) {
     return b;
 }
 
-static void collide_one(const Arena *a, const double *pos, double w, double h, const double *d,
+static void collide_model(const Arena *a, int model, const double *pos, double w, double h, const double *d,
                         int was_ground, double step, double *out, uint8_t *contact, uint8_t *ground) {
     AABB b = body_box(pos, w, h);
     double m[3];
-    sweep(a, &b, d, m);
+    sweep(a, model, &b, d, m);
     int blocked = m[0] != d[0] || m[2] != d[2];
     int landing = d[1] < 0 && m[1] != d[1];
     if (step > 0 && blocked && (was_ground || landing)) {
         AABB r = body_box(pos, w, h);
         double up = clip_axis(a, &r, 1, step), s[3] = {0, up, 0};
         shift(&r, 1, up);
-        int first = (!a->client_model && fabs(d[0]) < fabs(d[2])) ? 2 : 0, second = 2 - first;
+        int first = (!model && fabs(d[0]) < fabs(d[2])) ? 2 : 0, second = 2 - first;
         s[first] = clip_axis(a, &r, first, d[first]);
         shift(&r, first, s[first]);
         s[second] = clip_axis(a, &r, second, d[second]);
@@ -1098,20 +1113,27 @@ static void collide_one(const Arena *a, const double *pos, double w, double h, c
     *ground = (uint8_t)(landing != 0);
 }
 
+/* Models, when given, hold each box's client model (a fight between two clients). Else the arena's model. */
 void collide_many(void **arenas, int n, int seats, const double *pos, const double *width, const double *height,
                   const double *delta, const uint8_t *was_ground, double step, double *out, uint8_t *contact,
-                  uint8_t *ground) {
+                  uint8_t *ground, const uint8_t *models) {
     for (int i = 0; i < n; i++) for (int s = 0; s < seats; s++) {
         int k = i * seats + s;
-        collide_one(arenas[i], pos + 3 * k, width[k], height[k], delta + 3 * k, was_ground ? was_ground[k] : 0,
+        const Arena *a = arenas[i];
+        collide_model(a, models ? models[k] : a->client_model, pos + 3 * k, width[k], height[k], delta + 3 * k,
+                    was_ground ? was_ground[k] : 0,
                     step, out + 3 * k, contact + k, ground + k);
     }
 }
 
 /* Flags: 1 in water, 2 in lava, 4 eye in water, 8 eye in lava. Depth and count hold water then lava.
-   Flow holds the summed water direction then the summed lava direction. */
+   Flow holds the summed water direction then the summed lava direction.
+   Model code 3 is the mineflayer client's own fluid sense (prismarine-physics, measured on Paper 1.21.11):
+   any water cell the box reaches counts whatever its surface height, with its full current (no shallow weakening),
+   and a lava cell counts when it meets the box narrowed by 0.1 on each side. Its current ledge test is model 1's. */
 void fluid_box_many(void **arenas, int n, int seats, const double *pos, const double *width, const double *height,
-                    const double *eye_height, uint8_t *flags, double *depth, double *flow, int32_t *count) {
+                    const double *eye_height, uint8_t *flags, double *depth, double *flow, int32_t *count,
+                    const uint8_t *models) {
     for (int i = 0; i < n; i++) for (int s = 0; s < seats; s++) {
         int k = i * seats + s;
         const Arena *a = arenas[i];
@@ -1123,9 +1145,12 @@ void fluid_box_many(void **arenas, int n, int seats, const double *pos, const do
             continue;
         }
         AABB b = body_box(pos + 3 * k, width[k], height[k]);
+        int model = models ? models[k] : a->client_model;
+        int client_sense = model == 3;
         double lo_y = b.lo[1] + 0.001;
         int x0 = ifloor(b.lo[0] + 0.001), x1 = ifloor(b.hi[0] - 0.001), y0 = ifloor(lo_y), y1 = ifloor(b.hi[1] - 0.001);
         int z0 = ifloor(b.lo[2] + 0.001), z1 = ifloor(b.hi[2] - 0.001);
+        int lx0 = ifloor(b.lo[0] + 0.1), lx1 = ifloor(b.hi[0] - 0.1), lz0 = ifloor(b.lo[2] + 0.1), lz1 = ifloor(b.hi[2] - 0.1);
         uint8_t f = 0;
         double dw = 0, dl = 0, sum[6] = {0, 0, 0, 0, 0, 0};
         int cw = 0, cl = 0;
@@ -1134,14 +1159,18 @@ void fluid_box_many(void **arenas, int n, int seats, const double *pos, const do
             int kind = fkind(c);
             if (!kind) continue;
             double top = y + fluid_height(a, x, y, z, c);
-            if (top < lo_y) continue;
+            if (client_sense) {
+                if (kind != B_WATER && (x < lx0 || x > lx1 || z < lz0 || z > lz1)) continue;
+            } else if (top < lo_y) {
+                continue;
+            }
             double v[3];
-            flow_vector(a, x, y, z, v);
+            flow_vector_model(a, model & 1, x, y, z, v);
             /* A current weakens in proportion to the deepest fluid found so far, below 0.4. */
             if (kind == B_WATER) {
                 f |= 1; cw++;
                 if (top - lo_y > dw) dw = top - lo_y;
-                double scale = dw < 0.4 ? dw : 1.0;
+                double scale = client_sense ? 1.0 : (dw < 0.4 ? dw : 1.0);
                 sum[0] += v[0] * scale; sum[1] += v[1] * scale; sum[2] += v[2] * scale;
             } else {
                 f |= 2; cl++;
@@ -1237,12 +1266,18 @@ static Hit ray_block(const Arena *a, const double *o, const double *d, double re
             entered = 1;
             uint16_t c = aget(a, x, y, z);
             if (mode == 1 && fsrc(c)) {
-                Box full = mkbox(0, 0, 0, 1, 1, 1);
+                /* vanilla's SOURCE_ONLY clip meets a source's fluid shape, 8/9 of the cell high, or the whole cell
+                   under the same fluid (FlowingFluid.getShape). A ray through the top ninth of a source with air above
+                   passes on. Measured on the vanilla 1.21.11 server: an empty bucket scooped a pit source
+                   4.4 blocks from the eye to its surface and refused it at 4.6 (the full cell would be 4.3 away). */
+                float top = (in_world(a->b, x, y + 1, z) && fkind(aget(a, x, y + 1, z)) == fkind(c)) ? 1.0f : 8.0f / 9.0f;
+                Box fb = mkbox(0, 0, 0, 1, top, 1);
                 double t = 0;
                 int face = d[1] > 0 ? D_DOWN : D_UP;
-                if (!ray_box_entry(o, d, &full, x, y, z, reach, &t, &face)) t = 0;
-                r.hit = 1; r.x = x; r.y = y; r.z = z; r.face = face; r.t = t;
-                return r;
+                if (point_in_box(o, &fb, x, y, z) || ray_box_entry(o, d, &fb, x, y, z, reach, &t, &face)) {
+                    r.hit = 1; r.x = x; r.y = y; r.z = z; r.face = face; r.t = t;
+                    return r;
+                }
             }
             int n = mode == 2 ? coll_boxes(c, boxes) : target_boxes(c, boxes);
             double best = 1e30;
@@ -1265,6 +1300,32 @@ static Hit ray_block(const Arena *a, const double *o, const double *d, double re
         if (t > reach) return r;
     }
     return r;
+}
+
+/* Vanilla's VoxelShape.clip: a ray whose start lies inside the outline of the block it starts in (the eye inside a
+   cobweb) hits that block at once, on the face opposite the look's nearest axis (Direction.getApproximateNearest,
+   ties in the order down, up, north, south, west, east). The server's bucket rays work this way, so a player whose
+   eye is in a web empties a water bucket into the cell behind its look, or above its head when it looks down
+   (measured on Paper 1.21.11, c4m-fidelity webwater), and cannot fill an empty bucket. */
+static int ray_start_inside(const Arena *a, const double *o, const double *d, double reach, Hit *r) {
+    int x = ifloor(o[0]), y = ifloor(o[1]), z = ifloor(o[2]);
+    if (!in_world(a->b, x, y, z)) return 0;
+    Box boxes[3];
+    int n = target_boxes(aget(a, x, y, z), boxes);
+    double p[3] = {o[0] + 0.001 * reach * d[0], o[1] + 0.001 * reach * d[1], o[2] + 0.001 * reach * d[2]};
+    int inside = 0;
+    for (int i = 0; i < n && !inside; i++) inside = point_in_box(p, &boxes[i], x, y, z);
+    if (!inside) return 0;
+    static const int ORDER[6] = {D_DOWN, D_UP, D_NORTH, D_SOUTH, D_WEST, D_EAST};
+    int best = D_NORTH;
+    float g = 1.4e-45f;
+    for (int i = 0; i < 6; i++) {
+        int dir = ORDER[i];
+        float h = (float)(d[0] * reach * DX6[dir] + d[1] * reach * DY6[dir] + d[2] * reach * DZ6[dir]);
+        if (h > g) { g = h; best = dir; }
+    }
+    r->hit = 1; r->x = x; r->y = y; r->z = z; r->face = OPP6[best]; r->t = 0.0;
+    return 1;
 }
 
 void ray_block_many(void **arenas, int n, int seats, const double *eye, const double *dir, double reach,
@@ -2032,7 +2093,8 @@ int w_bucket_fill(void *p, int seat, const double *eye, const double *look, int3
     Seat *s = &a->seats[seat];
     if (!(a->features & FEAT_FLUIDS)) return PLACE_DISABLED;
     if (s->use_cd > 0) return PLACE_COOLDOWN;
-    Hit h = ray_block(a, eye, look, REACH, 1);
+    Hit h;
+    if (!ray_start_inside(a, eye, look, REACH, &h)) h = ray_block(a, eye, look, REACH, 1);
     if (!h.hit) return 0;
     uint16_t c = aget(a, h.x, h.y, h.z);
     if (!fsrc(c)) return 0;
@@ -2048,7 +2110,8 @@ int w_bucket_empty(void *p, int seat, int kind, const double *eye, const double 
     Seat *s = &a->seats[seat];
     if (!(a->features & FEAT_FLUIDS)) return PLACE_DISABLED;
     if (s->use_cd > 0) return PLACE_COOLDOWN;
-    Hit h = ray_block(a, eye, look, REACH, 0);
+    Hit h;
+    if (!ray_start_inside(a, eye, look, REACH, &h)) h = ray_block(a, eye, look, REACH, 0);
     if (!h.hit) return PLACE_NO_TARGET;
     uint16_t hc = aget(a, h.x, h.y, h.z);
     int tx = h.x, ty = h.y, tz = h.z;
@@ -2537,7 +2600,7 @@ double w_bench(void *ap, int decisions, int r, double sx, double sy, double sz, 
                 uint8_t ff, cf;
                 int32_t cnt[2];
                 void *one = a;
-                fluid_box_many(&one, 1, 1, p2, &w, &h, &eh, &ff, depth, flow, cnt);
+                fluid_box_many(&one, 1, 1, p2, &w, &h, &eh, &ff, depth, flow, cnt, NULL);
                 contact_many(&one, 1, 1, p2, &w, &h, &cf);
                 sum += ff + cf + contact + ground;
                 MARK(1);

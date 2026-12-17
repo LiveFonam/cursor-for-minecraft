@@ -63,8 +63,9 @@ def test_pearl_flies_lands_teleports_and_hurts():
     sim.pitch[0, 0] = -10.0
     press(sim, I.PEARL)
     assert sim.items.count[0, 0, I.PEARL] == 1
+    # a thrown pearl gets vanilla's launch spread (at most 0.0172275 a component of the unit look)
     assert sim.items.pearl_vel[0, 0] == pytest.approx(
-        I._look(0.0, -10.0) * I.PEARL_SPEED
+        I._look(0.0, -10.0) * I.PEARL_SPEED, abs=I.LAUNCH_SPREAD * I.PEARL_SPEED
     )
     for _ in range(60):
         tick(sim)
@@ -120,9 +121,13 @@ def test_rod_hooks_and_pulls_the_other_player():
         if sim.items.hook_state[0, 0] == I.HOOK_ON_PLAYER:
             break
     assert sim.items.hook_state[0, 0] == I.HOOK_ON_PLAYER
+    vel_before = sim.vel[0, 1].copy()
     press(sim, I.ROD)
     assert not sim.items.hook_on[0, 0]
-    assert sim.vel[0, 1, 2] < 0.0
+    # reeling in a hooked player moves only the server's copy, the client never moves (18 of 18 reels
+    # on Paper 1.21.11), so the body keeps its own motion and the copy is pulled toward the caster
+    assert sim.combat.server_vel[0, 1, 2] < 0.0
+    assert sim.vel[0, 1, 2] == vel_before[2] * C.GROUND_DRAG or sim.vel[0, 1, 2] >= 0.0
     assert sim.items.rod_left[0, 0] == I.ROD_DURABILITY - I.ROD_COST_PULL
 
 

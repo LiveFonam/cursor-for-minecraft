@@ -17,6 +17,7 @@ from . import items as I
 from . import movement as M
 
 CHARGE_GATE = 0.9
+CHARGE_PHASE_CUT = np.cumsum(C.CHARGE_PHASE_SPLIT)[:-1]
 KNOCKBACK_ENCHANT_STRENGTH = C.KNOCKBACK_ENCHANT_STRENGTH
 SHIELD_MIN_DAMAGE = 3.0
 TINY_SPEED_SQUARED = 9e-6
@@ -40,15 +41,33 @@ FIRE_BLOCK_IGNITE = 160
 BURN_DAMAGE = 1.0
 FIRE_ASPECT_TICKS = 80
 FIRE_PROTECTION_CUT = 0.15
+# Fire Protection scales the burning time attribute: each piece adds a modifier of -0.15 a level, a float32 value
+# (the enchantment's linear level value), to the base 1.0, and a fire lasts ceil(ticks * that) ticks (vanilla
+# LivingEntity.igniteForTicks). Measured one Fire Protection I piece keeps 300 lava ticks at 255.
+FIRE_BURN_CAP = 1024.0
+
+
+def fire_protection_amount(level: int) -> float:
+    """Return the burning time modifier of one armor piece with this Fire Protection level (vanilla float32)."""
+    if level <= 0:
+        return 0.0
+    step = np.float32(-FIRE_PROTECTION_CUT)
+    return float(step + step * np.float32(level - 1))
 
 START_FOOD = 20
 START_SATURATION = 5.0
 EXHAUSTION_STEP = 4.0
-EXHAUST_SPRINT = 0.1
-EXHAUST_SWIM = 0.01
-EXHAUST_JUMP = 0.05
-EXHAUST_SPRINT_JUMP = 0.2
-EXHAUST_ATTACK = 0.1
+# Food exhaustion follows ServerPlayer.checkMovementStatistics and jumpFromGround (vanilla 1.21.11), measured
+# on Paper and the vanilla server: a move costs its distance rounded to whole centimetres times a float rate, 0.1
+# a block for a sprint on the ground, 0.01 in water (the 3D distance when swimming or under water, else the flat
+# one), nothing in the air or walking. A jump (any move that leaves the ground upward) costs 0.2 sprinting, else 0.05.
+# Every rate is the game's float32 value.
+EXHAUST_SPRINT = float(np.float32(0.1))
+EXHAUST_SWIM = float(np.float32(0.01))
+EXHAUST_JUMP = float(np.float32(0.05))
+EXHAUST_SPRINT_JUMP = float(np.float32(0.2))
+EXHAUST_ATTACK = float(np.float32(0.1))
+EXHAUST_CM = float(np.float32(0.01))
 FAST_REGEN_TICKS = 10
 SLOW_REGEN_TICKS = 80
 SLOW_REGEN_FOOD = 18
@@ -65,7 +84,7 @@ USES_ARMOR[[I.MELEE, I.PROJECTILE, I.IN_FIRE, I.LAVA, I.BLAST]] = True
 IS_FIRE = np.zeros(I.NUM_KINDS, dtype=bool)
 IS_FIRE[[I.IN_FIRE, I.ON_FIRE, I.LAVA]] = True
 HURT_EXHAUSTION = np.zeros(I.NUM_KINDS)
-HURT_EXHAUSTION[[I.MELEE, I.PROJECTILE, I.IN_FIRE, I.LAVA, I.BLAST]] = 0.1
+HURT_EXHAUSTION[[I.MELEE, I.PROJECTILE, I.IN_FIRE, I.LAVA, I.BLAST]] = float(np.float32(0.1))
 
 
 @dataclass(frozen=True)
@@ -86,6 +105,17 @@ def round_timeout(
     low = (hp <= rules.overtime_health).all(axis=1)
     limit = np.where(low, rules.overtime_ticks, rules.limit_ticks)
     return quiet | (ticks >= limit)
+
+
+def centimetres(distance: np.ndarray) -> np.ndarray:
+    """Return a move's length in whole centimetres as the server counts it: Math.round((float)distance * 100F)."""
+    scaled = np.asarray(distance).astype(np.float32) * np.float32(100.0)
+    return np.floor(scaled.astype(np.float64) + 0.5)
+
+
+def distance_exhaustion(rate: float, cm: np.ndarray) -> np.ndarray:
+    """Return rate * cm * 0.01 in the game's float32 arithmetic, as float64."""
+    return ((np.float32(rate) * np.asarray(cm).astype(np.float32)) * np.float32(EXHAUST_CM)).astype(np.float64)
 
 
 def fall_damage(distance: np.ndarray) -> np.ndarray:
@@ -159,6 +189,7 @@ class Combat:
         self._was_still = np.ones((n, 2), dtype=bool)
         self.fall_distance = sim.body.fall
         self._last_xz = np.zeros((n, 2, 2))
+        self._food_ground = np.ones((n, 2), dtype=bool)
         self.no_crit = np.zeros((n, 2), dtype=bool)
         self.in_water = np.zeros((n, 2), dtype=bool)
         self.in_lava = np.zeros((n, 2), dtype=bool)
@@ -198,7 +229,8 @@ class Combat:
         self._t_tough = np.array([[I.ARMOR_TOUGHNESS[m] for m in k.armor] for k in kits])
         self._t_resist = np.array([[I.ARMOR_KNOCKBACK_RESISTANCE[m] for m in k.armor] for k in kits])
         self._t_left = np.array([[I.ARMOR_DURABILITY[m][i] for i, m in enumerate(k.armor)] for k in kits])
-        self._t_fire = np.array([k.fire_protection for k in kits], float)
+        # per piece burning time modifiers (fire_levels holds the sum over the pieces still worn)
+        self._t_fire = np.array([[fire_protection_amount(int(v)) for v in k.fire_protection] for k in kits], float)
         self._t_protection = np.stack([_protection_points(k, np.ones(4, bool)) for k in kits])
         self._t_shield = np.array([k.shield for k in kits], bool)
         self._t_arrows = np.array([k.arrows for k in kits], np.int64)
@@ -219,6 +251,9 @@ class Combat:
             self._t_speed[i, C.AXE] = I.AXE_SPEED[kit.axe]
             bonus = 0.5 * (kit.sharpness + 1) if kit.sharpness > 0 else 0.0
             self._t_sharp[i, [C.SWORD, C.AXE]] = bonus
+            axe_level = getattr(kit, "axe_sharpness", None)
+            if axe_level is not None:
+                self._t_sharp[i, C.AXE] = 0.5 * (axe_level + 1) if axe_level > 0 else 0.0
             self._t_weapon_left[i] = (I.TOOL_DURABILITY[kit.sword], I.TOOL_DURABILITY[kit.axe])
         self._has_armor = bool(self._t_left.any())
         self._t_weapons = np.zeros((count, C.NUM_WEAPONS), dtype=bool)
@@ -263,6 +298,7 @@ class Combat:
         self.has_bow[idx] = True
         self.bow_left[idx] = I.BOW_DURABILITY
         self._last_xz[idx] = sim.pos[idx][..., [0, 2]]
+        self._food_ground[idx] = True
         self.no_crit[idx] = False
         self.in_water[idx] = False
         self.in_lava[idx] = False
@@ -406,6 +442,12 @@ class Combat:
             return
         sim = self.sim
         events = sim.events
+        if sim.cfg.charge_phase:
+            # the server's own tick count of the charge: one less or one more than the client's, drawn per hit
+            rows = np.flatnonzero(attack.ravel())
+            shift = np.searchsorted(CHARGE_PHASE_CUT, sim._charge_rng.random(len(rows)), side="right") - 1
+            ticks = sim.attack_ticks.reshape(-1)
+            ticks[rows] = np.maximum(ticks[rows] + shift, 0.0)
         charge = self.charge()
         multiplier = 0.2 + 0.8 * charge * charge
         charged = charge > CHARGE_GATE
@@ -480,7 +522,7 @@ class Combat:
         if len(opened):
             fresh = np.zeros(sim.n, dtype=bool)
             fresh[opened] = True
-            M.take_knockback(sim, fresh, victim, direction, knockback)
+            M.take_knockback(sim, fresh, victim, direction, knockback, client=False)
             sim.hurt_timer[opened, victim] = C.HURT_TICKS
             sim.last_damage[opened, victim] = 0.0
         self._wear_shield(idx, victim, raw)
@@ -524,7 +566,7 @@ class Combat:
             self._push(idx[fresh], attacker, victim, sprint[idx[fresh]], level[fresh])
         if sprint[idx].any():
             sim.sprinting[idx[sprint[idx]], attacker] = False
-        if sim.cfg.client_model == "vanilla" and running[idx].any():
+        if sim.body.cfg.seat_vanilla(attacker) and running[idx].any():
             slowed = idx[running[idx]]
             sim.vel[slowed, attacker, 0] *= C.ATTACKER_SLOWDOWN
             sim.vel[slowed, attacker, 2] *= C.ATTACKER_SLOWDOWN
@@ -711,6 +753,9 @@ class Combat:
             vel[..., 0] = vx * drag
             vel[..., 2] = vz * drag
             self._copy_sliding = bool(moving.any())
+        if self.sim.body.mixed:
+            self._server_tick_mixed(jumped, vel, was_ground, body, vy, settled)
+            return
         lift_rule = self.sim.body.cfg.vanilla
         if lift_rule:
             reaches_floor = self._copy_reaches_floor(vy, body, was_ground)
@@ -732,6 +777,40 @@ class Combat:
             settled = settled & ~jumped
         vel[..., 1] = (y - C.GRAVITY) * C.VERTICAL_DRAG
         self.server_ground = settled & body
+
+    def _server_tick_mixed(
+        self,
+        jumped: np.ndarray,
+        vel: np.ndarray,
+        was_ground: np.ndarray,
+        body: np.ndarray,
+        vy: np.ndarray,
+        settled: np.ndarray,
+    ) -> None:
+        """The height part of `_server_tick` when the seats run different clients.
+
+        Each seat takes its own client's rule: the vanilla lift timing, or a mineflayer jump at once.
+        """
+        vanilla = self.sim.body.vanilla
+        reaches_floor = self._copy_reaches_floor(vy, body, was_ground)
+        settled_v = (was_ground & (vy <= 0.0)) | (body & reaches_floor & (vy < 0.0))
+        y_v = np.where(settled_v, 0.0, vy)
+        lifted = was_ground & self._was_ground & ~body & (self.sim.body.moved_y > 0.0)
+        late = jumped & self._was_still
+        due = (lifted & ~late) | self._lift_pending
+        new_v = np.where(due, np.maximum(y_v, JUMP_MIN_SPEED), (y_v - C.GRAVITY) * C.VERTICAL_DRAG)
+        ground_v = (settled_v & ~due) & (body | late)
+
+        y_m = np.where(settled, 0.0, vy)
+        y_m = np.where(jumped, np.maximum(y_m, JUMP_MIN_SPEED), y_m)
+        new_m = (y_m - C.GRAVITY) * C.VERTICAL_DRAG
+        ground_m = settled & ~jumped & body
+
+        vel[..., 1] = np.where(vanilla, new_v, new_m)
+        self.server_ground = np.where(vanilla, ground_v, ground_m)
+        self._lift_pending = late & vanilla
+        self._was_ground = body.copy()
+        self._was_still = (self.sim.body.last_move ** 2).sum(axis=-1) < 1e-12
 
     def _copy_reaches_floor(self, vy: np.ndarray, body: np.ndarray, was_ground: np.ndarray) -> np.ndarray:
         """Return where the previous client height plus the copy's speed reaches the ground below.
@@ -771,11 +850,15 @@ class Combat:
         self.fall_distance[self.no_crit] = 0.0
         if in_lava.any():
             self.fall_distance[in_lava] *= 0.5
-        if in_water.any():
-            self.fire[in_water] = FIRE_REST
         return in_lava, in_fire
 
     def _burn(self, in_lava: np.ndarray, in_fire: np.ndarray) -> None:
+        """The fire tick, then the fire effects of the blocks a body is in, in vanilla's order.
+
+        The fire tick (LivingEntity.baseTick) comes before the block effects (aiStep), so a burning body that enters
+        water still takes the burn damage due that tick and only then has its fire put out. After the block effects
+        a body that is not on fire and did not just catch fire rests at FIRE_REST (Entity.applyEffectsFromBlocks).
+        """
         fire = self.fire
         lit = fire > 0
         if lit.any():
@@ -785,6 +868,7 @@ class Combat:
             running = lit & ~in_lava & ~in_fire
             fire[running] -= 1
             fire[running & (fire == 0)] = FIRE_REST
+        settled = fire.copy()
         if in_lava.any():
             self._hurt_many(in_lava, LAVA_DAMAGE, I.LAVA)
             for seat in (0, 1):
@@ -801,14 +885,20 @@ class Combat:
                 column = np.flatnonzero(rising[:, seat] & (fire[:, seat] == 0))
                 if len(column):
                     self.ignite(column, seat, np.full(len(column), FIRE_BLOCK_IGNITE))
-        self._burning = bool((fire > 0).any())
+        # the block effects that light or feed a fire count before water puts it out (EXTINGUISH comes last)
+        raised = fire > settled
+        if self.sim.world is not None:
+            wet = self.in_water
+            if wet.any():
+                fire[wet] = np.minimum(fire[wet], 0)
+        fire[(fire <= 0) & ~raised] = FIRE_REST
+        self._burning = bool((fire > 0).any() | (fire != FIRE_REST).any())
 
     def ignite(self, idx: np.ndarray, seat: int, ticks: np.ndarray) -> None:
-        """Set players on fire for at least the given ticks, after Fire Protection."""
-        cut = np.maximum(1.0 - FIRE_PROTECTION_CUT * self.fire_levels[idx, seat], 0.0)
-        scaled = np.floor(np.asarray(ticks) * cut).astype(np.int64)
-        current = self.fire[idx, seat]
-        self.fire[idx, seat] = np.where(scaled > 0, np.maximum(current, scaled), np.minimum(current, FIRE_REST))
+        """Set players on fire for at least the given ticks, after Fire Protection (vanilla igniteForTicks)."""
+        scale = np.minimum(np.maximum(1.0 + self.fire_levels[idx, seat], 0.0), FIRE_BURN_CAP)
+        scaled = np.ceil(np.asarray(ticks) * scale).astype(np.int64)
+        self.fire[idx, seat] = np.maximum(self.fire[idx, seat], scaled)
         self._burning = True
 
     def _land(self, landed: np.ndarray) -> None:
@@ -821,14 +911,28 @@ class Combat:
     def _food_tick(self, jumped: np.ndarray) -> None:
         sim = self.sim
         xz = sim.pos[..., [0, 2]]
-        step = np.linalg.norm(xz - self._last_xz, axis=-1)
+        dx = xz[..., 0] - self._last_xz[..., 0]
+        dz = xz[..., 1] - self._last_xz[..., 1]
         self._last_xz[...] = xz
         exhaustion = self.exhaustion
-        exhaustion += sim.sprinting * EXHAUST_SPRINT * step
-        if sim.world is not None:
-            exhaustion += self.in_water * EXHAUST_SWIM * step
-        if jumped.any():
-            exhaustion += jumped * np.where(sim.sprinting, EXHAUST_SPRINT_JUMP, EXHAUST_JUMP)
+        ground = sim.on_ground
+        # the server's jump: on the ground before this move, off it after, moving up (jumps and knockback lifts)
+        lifted = self._food_ground & ~ground & (sim.body.moved_y > 0.0)
+        if lifted.any():
+            exhaustion += lifted * np.where(sim.sprinting, EXHAUST_SPRINT_JUMP, EXHAUST_JUMP)
+        flat = centimetres(np.sqrt(dx * dx + dz * dz))
+        wet = None
+        if sim.world is not None and self.in_water.any():
+            wet = self.in_water
+            dy = sim.body.moved_y
+            deep = sim.body.swimming | self.eyes_in_water
+            spatial = centimetres(np.sqrt((dx * dx + dy * dy) + dz * dz))
+            exhaustion += distance_exhaustion(EXHAUST_SWIM, np.where(wet, np.where(deep, spatial, flat), 0.0))
+        running = ground & sim.sprinting
+        if wet is not None:
+            running = running & ~wet
+        exhaustion += distance_exhaustion(EXHAUST_SPRINT, np.where(running, flat, 0.0))
+        self._food_ground = ground.copy()
         over = exhaustion > EXHAUSTION_STEP
         if over.any():
             exhaustion[over] -= EXHAUSTION_STEP
@@ -882,10 +986,24 @@ class Combat:
             self.sim.on_ground[env, seat] = False
             self.server_ground[env, seat] = False
 
+    def pull_server(self, env: int, seat: int, delta: np.ndarray) -> None:
+        """Add a velocity change to one player's server copy only.
+
+        A fishing rod reeling in a hooked player sets the server's motion but never marks the player hurt, so no
+        velocity packet goes out and the client does not move (measured Paper 1.21.11: 18 reels at
+        3, 6 and 10 blocks, the hooked player never moved and got no velocity packet).
+        """
+        self.server_vel[env, seat] += delta
+        self._copy_sliding = True
+        if delta[1] > 0.0:
+            self.server_ground[env, seat] = False
+
     def teleported(self, env: int, seat: int) -> None:
         """Clear motion state after a player is moved directly."""
         self.fall_distance[env, seat] = 0.0
         self.sim.body.last_move[env, seat] = 0.0
+        # the server measures the next move from where the player now is
+        self._last_xz[env, seat] = self.sim.pos[env, seat, [0, 2]]
         self.server_vel[env, seat] = (0.0, -C.GRAVITY * C.VERTICAL_DRAG, 0.0)
 
     def add_effect(self, env: int, seat: int, effect: int, amp: int, ticks: int) -> None:

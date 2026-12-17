@@ -11,6 +11,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
 
+import os
+
 import numpy as np
 
 from . import actions as A
@@ -46,6 +48,8 @@ PROFILES = ("arena", "surface", "full")
 SPAWN_TRIES = 8
 SPAWN_SCAN_STEP = 48
 SPAWN_CORNER_INSET = 1e-4
+SHIELD_PHASE_STREAM = 0x5E1D
+CHARGE_PHASE_STREAM = 0xC4A6
 # Named fight conditions for training and testing. "standard" is the plain SimConfig. "diamond_20" is one full set of
 # unenchanted diamond armor, a diamond axe and sword, a shield, a crossbow, a bow and 6 arrows, in a 20 block wide arena.
 # "diamond_20_walls" is the same fight with fresh mirrored solid pillars every round.
@@ -63,7 +67,13 @@ class SimConfig:
     """Arena, loadout, body and world settings.
 
     profile: "arena", "surface" or "full".
-    client_model: the client that moves the bodies, shared with the world.
+    client_model: the client that moves the bodies, shared with the world. One name for both
+        seats, or a pair such as ("mineflayer", "vanilla") for a live bot in seat 0 against a
+        person on the vanilla client in seat 1, which is the default (movement.DEFAULT_CLIENT_MODEL).
+        "vanilla" gives the old default.
+    knockback_timing: "drawn" (the default) or "fixed", see movement.MoveConfig.
+    shield_fast_raise: share of shield raises that block from the fourth tick after the press
+        instead of the fifth, drawn for each raise (constants.SHIELD_FAST_RAISE_CHANCE).
     decisions_per_second: 10, 15 or 20 policy decisions in each 20 game ticks.
     world_size: side length of the world in blocks, or None for the profile's size.
     pillars: stand random mirrored solid pillars in the flat arena each round.
@@ -80,8 +90,9 @@ class SimConfig:
     uneven_rate: float = 1.0 / 3.0
     hunger: bool = False
     natural_regen: bool = False
-    client_model: str | None = None
-    knockback_delay: int | None = None
+    client_model: str | tuple[str, str] | None = None
+    knockback_delay: int | tuple[int, int] | None = None
+    knockback_timing: str | None = None
     aim_delay: int = 0
     keep_shield_cooldown: bool = False
     decisions_per_second: int = 10
@@ -91,6 +102,9 @@ class SimConfig:
     world_cache: str | None = None
     ready_gate: float = C.FULL_CHARGE_THRESHOLD
     pillars: bool = False
+    shield_fast_raise: float = C.SHIELD_FAST_RAISE_CHANCE
+    # opt in: each melee hit counts its charge one tick less or more with constants.CHARGE_PHASE_SPLIT
+    charge_phase: bool = os.environ.get("FIGHTER_CHARGE_PHASE", "0") == "1"
 
     def __post_init__(self) -> None:
         if self.profile not in PROFILES:
@@ -99,13 +113,19 @@ class SimConfig:
             raise ValueError("pillars stand in the flat arena profile only")
         if self.decisions_per_second not in DECISION_RATES:
             raise ValueError(f"decisions_per_second must be one of {DECISION_RATES}")
+        if not 0.0 <= self.shield_fast_raise <= 1.0:
+            raise ValueError("shield_fast_raise must be a share from 0 to 1")
         changes: dict[str, object] = {}
         if self.client_model is None:
             self.client_model = self.move.client_model
-        elif self.client_model != self.move.client_model:
+        else:
+            self.client_model = M.normal_model(self.client_model)
+        if self.client_model != self.move.client_model:
             changes["client_model"] = self.client_model
         if self.knockback_delay is not None:
             changes["knockback_delay"] = self.knockback_delay
+        if self.knockback_timing is not None and self.knockback_timing != self.move.knockback_timing:
+            changes["knockback_timing"] = self.knockback_timing
         if changes:
             self.move = replace(self.move, **changes)
 
@@ -207,7 +227,7 @@ class Sim:
         self.origin = np.zeros(3)
         self.rng = np.random.default_rng(seed)
         self.armor, self.toughness = C.ARMOR_SETS[self.cfg.armor]
-        self.body = M.Bodies(n, self.cfg.move)
+        self.body = M.Bodies(n, self.cfg.move, seed=seed)
         self.pos = np.zeros((n, 2, 3))
         self.vel = np.zeros((n, 2, 3))
         self.yaw = np.zeros((n, 2))
@@ -222,6 +242,12 @@ class Sim:
         self.last_damage = np.zeros((n, 2))
         self.shield_ticks = np.zeros((n, 2), dtype=np.int64)
         self.shield_disabled = np.zeros((n, 2), dtype=np.int64)
+        # The shield_ticks count from which each body's current raise blocks, drawn when the raise starts, from its
+        # own random stream so the fight's other draws stay as they were.
+        self.shield_ready = np.full((n, 2), C.SHIELD_RAISE_TICKS, dtype=np.int64)
+        self._raise_rng = np.random.default_rng([int(seed) & 0xFFFFFFFF, SHIELD_PHASE_STREAM])
+        # the charge phase draws (SimConfig.charge_phase), from their own stream
+        self._charge_rng = np.random.default_rng([int(seed) & 0xFFFFFFFF, CHARGE_PHASE_STREAM])
         self.draw_ticks = np.zeros((n, 2), dtype=np.int64)
         self.load_ticks = np.zeros((n, 2), dtype=np.int64)
         self.loaded = np.zeros((n, 2), dtype=bool)
@@ -265,8 +291,9 @@ class Sim:
         """Use a world object and center the fight on it."""
         from .world.kernel import CLIENT_MODELS
 
-        if world.model != CLIENT_MODELS[self.cfg.client_model]:
-            raise ValueError("the world and the bodies must use the same client model")
+        wanted = tuple(CLIENT_MODELS[name] for name in M.seat_models(self.cfg.client_model))
+        if tuple(getattr(world, "seat_models", (world.model, world.model))) != wanted:
+            raise ValueError("the world and the bodies must use the same client models")
         self.world = world
         self.view = None
         self.origin = np.array([world.base.nx / 2.0, 0.0, world.base.nz / 2.0])
@@ -346,6 +373,7 @@ class Sim:
         self.hurt_timer[idx] = 0
         self.last_damage[idx] = 0.0
         self.shield_ticks[idx] = 0
+        self.shield_ready[idx] = C.SHIELD_RAISE_TICKS
         if not cfg.keep_shield_cooldown:
             self.shield_disabled[idx] = 0
         self.draw_ticks[idx] = 0
@@ -442,8 +470,12 @@ class Sim:
 
     @property
     def shield_active(self) -> np.ndarray:
-        """Return which players have a fully raised shield."""
-        return self.shield_ticks >= C.SHIELD_RAISE_TICKS
+        """Return which players have a fully raised shield.
+
+        A raise blocks from its own drawn count, `C.SHIELD_RAISE_TICKS` or one tick sooner. What a player sees of a
+        shield (the observation) still uses the fixed count, since no client can tell the two apart.
+        """
+        return self.shield_ticks >= self.shield_ready
 
     def look(self) -> np.ndarray:
         """Return view vectors of shape (n, 2, 3)."""
@@ -501,7 +533,15 @@ class Sim:
         return (phase + 1) * 4 // 3 - phase * 4 // 3
 
     def step(self, actions: np.ndarray) -> dict[str, np.ndarray]:
-        """Advance one decision and return summed events of shape (n, 2)."""
+        """Advance one decision and return summed events of shape (n, 2).
+
+        The decision runs through the C kernel in fighter.fast when it can, which gives the same values as the
+        NumPy code below, and through the NumPy code otherwise.
+        """
+        if _fast is not None and _fast.eligible(self):
+            events = _fast.step(self, actions)
+            if events is not None:
+                return events
         for values in self.events.values():
             values.fill(0.0)
         count = self._decision_ticks()
@@ -597,6 +637,12 @@ class Sim:
         melee = self.weapon <= C.AXE
         can_block = melee & use & (self.shield_disabled == 0) & self.combat.has_shield
         self.shield_ticks = np.where(can_block, self.shield_ticks + 1, 0)
+        chance = self.cfg.shield_fast_raise
+        if chance > 0.0:
+            fresh = self.shield_ticks == 1
+            if fresh.any():
+                fast = self._raise_rng.random(int(fresh.sum())) < chance
+                self.shield_ready[fresh] = np.where(fast, C.SHIELD_RAISE_TICKS - 1, C.SHIELD_RAISE_TICKS)
         if self.no_ranged():
             self.load_wait &= use
             self.use_prev = use.copy()
@@ -673,3 +719,9 @@ class Sim:
         self.reload_delay = np.maximum(self.reload_delay - 1, 0)
         self.followup = np.maximum(self.followup - 1, 0)
         self.ticks += 1
+
+
+try:
+    from . import fast as _fast
+except Exception:  # noqa: BLE001  the NumPy step stays in charge when the kernel package cannot load
+    _fast = None

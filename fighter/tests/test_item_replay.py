@@ -94,7 +94,10 @@ def test_new_pearl_and_hook_wait_one_tick():
     sim.items.input[0, 0] = I.PEARL
     sim._tick(A.neutral_actions(sim.weapon.copy()), first=True)
     assert sim.items.pearl_pos[0, 0] == pytest.approx(sim.eyes()[0, 0] - np.array([0.0, I.THROW_DROP, 0.0]))
-    assert sim.items.pearl_vel[0, 0] == pytest.approx(I._look(0.0, 0.0) * I.PEARL_SPEED)
+    # a thrown pearl gets vanilla's launch spread (at most 0.0172275 a component of the unit look)
+    assert sim.items.pearl_vel[0, 0] == pytest.approx(
+        I._look(0.0, 0.0) * I.PEARL_SPEED, abs=I.LAUNCH_SPREAD * I.PEARL_SPEED
+    )
 
 
 @pytest.mark.parametrize("index", [0, 1])
@@ -111,7 +114,9 @@ def test_rod_pull_after_one_ground_tick(index):
     items.input[0, 0] = I.ROD
     sim._tick(A.neutral_actions(sim.weapon.copy()), first=True)
     expected = RECORDED["hook_pull"]["velocity_after_one_ground_tick"][index]
-    assert -sim.vel[0, 1, 2] == pytest.approx(expected, abs=1e-3)
+    # the reel sets only the server's motion of the hooked player (its client never moves), so the
+    # recorded server velocity is the server copy's
+    assert -sim.combat.server_vel[0, 1, 2] == pytest.approx(expected, abs=1e-3)
 
 
 def test_pearl_cooldown_is_inside_the_recorded_bound():

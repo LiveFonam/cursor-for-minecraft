@@ -24,6 +24,9 @@ REST_VY = -C.GRAVITY * C.VERTICAL_DRAG
 
 
 def flat_sim(distance=500.0, armor="none", **move):
+    # These rule tests are written for one client with fixed knockback timing, the default before .
+    move.setdefault("client_model", "vanilla")
+    move.setdefault("knockback_timing", "fixed")
     sim = Sim(1, SimConfig(armor=armor, arena_half=10000.0, move=M.MoveConfig(**move)))
     sim.pos[0, 0] = [0.0, 0.0, 0.0]
     sim.pos[0, 1] = [0.0, 0.0, distance]
@@ -32,7 +35,7 @@ def flat_sim(distance=500.0, armor="none", **move):
 
 
 def world_sim(raw=None, at=(8.5, Y, 4.5), model="vanilla", ground=True):
-    sim = Sim(1, SimConfig(armor="none", move=M.MoveConfig(client_model=model)))
+    sim = Sim(1, SimConfig(armor="none", move=M.MoveConfig(client_model=model, knockback_timing="fixed")))
     sim.world = make(raw, client_model=model)
     sim.pos[0, 0] = at
     sim.pos[0, 1] = [28.5, Y, 28.5]
@@ -425,7 +428,9 @@ def test_item_use_blocks_a_new_sprint_on_the_vanilla_client():
     assert not sim.sprinting[0, 0]
 
 
-def test_item_use_ends_sprint_on_the_mineflayer_client():
+def test_item_use_keeps_a_running_sprint_on_the_mineflayer_client():
+    # mineflayer with the live bridge keeps a running sprint through item use (measured on Paper
+    # 1.21.11, 0.056 blocks a tick at a fifth of the input) and cannot start a new one while using, as vanilla.
     sim = Sim(1, SimConfig(armor="none", client_model="mineflayer"))
     sim.pos[0, 0] = [0.0, 0.0, -8.0]
     sim.pos[0, 1] = [8.0, 0.0, 8.0]
@@ -433,11 +438,15 @@ def test_item_use_ends_sprint_on_the_mineflayer_client():
     run(sim, press(sim, forward=A.KEY_FORWARD, sprint=1), 3)
     assert sim.sprinting[0, 0]
     sim._tick(press(sim, forward=A.KEY_FORWARD, sprint=1, use=1), first=False)
+    assert sim.sprinting[0, 0]
+    run(sim, press(sim, forward=A.KEY_FORWARD, use=1), 2)
+    assert not sim.sprinting[0, 0]
+    sim._tick(press(sim, forward=A.KEY_FORWARD, sprint=1, use=1), first=False)
     assert not sim.sprinting[0, 0]
 
 
 def test_sprint_needs_more_than_six_food_with_hunger_on():
-    sim = Sim(1, SimConfig(armor="none", hunger=True))
+    sim = Sim(1, SimConfig(armor="none", hunger=True, client_model="vanilla"))
     sim.pos[0, 0] = [0.0, 0.0, -8.0]
     sim.pos[0, 1] = [8.0, 0.0, 8.0]
     sim.yaw[0] = 0.0
@@ -466,12 +475,12 @@ def test_sneak_slowdown_starts_one_tick_after_the_key():
 
 
 def test_the_lift_off_rule_applies_on_flat_ground_and_in_a_world():
-    flat = Sim(1, SimConfig(armor="none"))
+    flat = Sim(1, SimConfig(armor="none", client_model="vanilla"))
     flat.combat._lift_pending[0, 0] = True
     flat.combat._server_tick(np.zeros((1, 2), dtype=bool))
     assert flat.combat.server_vel[0, 0, 1] == pytest.approx(0.42)
-    world = Sim(1, SimConfig(armor="none", arena_half=64.0))
-    world.attach_world(make(flat_raw()))
+    world = Sim(1, SimConfig(armor="none", arena_half=64.0, client_model="vanilla"))
+    world.attach_world(make(flat_raw(), client_model="vanilla"))
     world.combat._lift_pending[0, 0] = True
     world.combat._server_tick(np.zeros((1, 2), dtype=bool))
     assert world.combat.server_vel[0, 0, 1] == pytest.approx(0.42)

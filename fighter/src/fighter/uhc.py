@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass, replace
 
 import numpy as np
@@ -60,7 +61,7 @@ class UhcKitRules:
     forced: tuple[int, ...] = ()
     banned: tuple[int, ...] = ()
     removed_gear: tuple[str, ...] = ()
-    # Both off by default so every older run deals the same kits: a crossbow next to the bow, and a fixed
+    # both off by default so every older run deals the same kits: a crossbow next to the bow, and a fixed
     # arrow count instead of the kit's own.
     crossbow: bool = False
     arrows: int | None = None
@@ -217,14 +218,25 @@ class UhcHands:
         return base
 
 
-def _interface(scripts: bool, experts=None, max_ticks: int = UHC_MAX_TICKS):
+def _interface(scripts: bool, experts=None, max_ticks: int = UHC_MAX_TICKS, history: int | None = None):
     """The plain UHC interface, or the layered one with expert slots and the scripts.
 
     `experts` is a `uhc_experts.UhcExpertSet`, or a mapping of slot name to a saved network path.
     Either layer alone is enough to want the layered interface, since both act by narrowing the
-    masks and both are no-ops when empty.
+    masks and both are no-ops when empty. `history` (view_delay.py) adds that many past snapshots of
+    the other player as inputs after the 247, 0 keeps the old layout, None reads UHC_VIEW_HISTORY (so a caller
+    that predates it, such as the live bench's uhc_policy.py, serves the layout the variables ask for).
     """
+    if history is None:
+        from .view_delay import ViewDelay
+
+        setting = ViewDelay.from_env()
+        history = 0 if setting is None else int(setting.history)
     if not scripts and experts is None:
+        if history:
+            from .uhc_obs import UhcInterface
+
+            return UhcInterface(history=history)
         return UHC_INTERFACE
     from .uhc_experts import UhcExpertSet, UhcLayeredInterface
     from .uhc_scripts import SCRIPTS
@@ -234,7 +246,8 @@ def _interface(scripts: bool, experts=None, max_ticks: int = UHC_MAX_TICKS):
         if experts:
             loaded.load_from(experts)
         experts = loaded
-    return UhcLayeredInterface(experts=experts, scripts=SCRIPTS if scripts else (), max_ticks=max_ticks)
+    return UhcLayeredInterface(experts=experts, scripts=SCRIPTS if scripts else (), max_ticks=max_ticks,
+                               history=history)
 
 
 def uhc_nvec() -> np.ndarray:
@@ -252,17 +265,19 @@ def load_uhc_world(seed: int = 0, size: int = 128, cache: str | None = None) -> 
     return world_pool.load(seed, size, cache, UHC_WORLD)
 
 
-# The tier test UHC kit, the real kit players use. Two independent sources agree on it: the
-# HelixCraft Minecraft-PVP-Kits UHC shulker (github.com/HelixCraft/Minecraft-PVP-Kits) and 12 published UHC
-# tutorials (4 water, 2 lava, about 8 apples plus 2 golden heads, bow and crossbow,
+# The tier test UHC kit (the real kit). Two independent sources agree on it: the
+# HelixCraft Minecraft-PVP-Kits UHC shulker (github.com/HelixCraft/Minecraft-PVP-Kits) and the 12 UHC tutorials in
+# axe-pvp-bot docs/uhc-techniques.md (4 water, 2 lava, about 8 apples plus 2 golden heads, bow and crossbow,
 # blocks, webs). Fixed counts, every item every round: 8 golden apples plus the 2 golden heads as 2 more apples
 # (the simulator has no head item), 4 water, 2 lava, 8 cobwebs, 128 blocks (the kit's 2 stacks of planks), a
 # crossbow beside the bow, 10 arrows. No pearl and no rod, the tier kit has neither. Not modelled: the diamond
 # pickaxe (blocks here dig by hand), Sharpness 3 and Protection 3/2/2/3 (the simulator kit is Sharpness 2,
 # Protection 2), the crossbow's Piercing.
+# UHC_TIER_APPLES sets the apple count (the live bench now deals 3), 10 when unset.
+TIER_APPLES = int(os.environ.get("UHC_TIER_APPLES", "10"))
 TIER_KIT_RULES = UhcKitRules(
     drop_rate=0.0, full_rate=1.0, empty_rate=0.0, gear_drop=0.0, armor_drop=0.0,
-    counts=((I.GOLDEN_APPLE, 10, 10), (I.WATER_BUCKET, 4, 4), (I.LAVA_BUCKET, 2, 2), (I.COBWEB, 8, 8), (I.BLOCK, 128, 128)),
+    counts=((I.GOLDEN_APPLE, TIER_APPLES, TIER_APPLES), (I.WATER_BUCKET, 4, 4), (I.LAVA_BUCKET, 2, 2), (I.COBWEB, 8, 8), (I.BLOCK, 128, 128)),
     banned=(I.PEARL, I.ROD),
     crossbow=True,
     arrows=10,
@@ -281,7 +296,7 @@ def flat_world(size: int = 64) -> BaseWorld:
     raw = np.zeros((size, size, B.WORLD_HEIGHT), dtype=np.uint16)
     raw[:, :, 0 - 16 - B.Y_MIN : -1 - B.Y_MIN] = B.STONE
     raw[:, :, -1 - B.Y_MIN] = B.GRASS
-    # The band must reach above the floor. With (-16, 0) every cell from Y 0 up read as air and a
+    # The band must reach above the floor (fix). With (-16, 0) every cell from Y 0 up read as air and a
     # write there was dropped, so blocks, cobwebs and buckets placed nothing and the fighter could not pillar.
     world = BaseWorld.from_array(raw, band=(-16, 32))
     world.flat = True
@@ -381,14 +396,20 @@ class UhcVecEnv(ArenaVecEnv):
         opponent_eats: bool = True,
         scripts: bool = False,
         experts=None,
+        view_delay="env",
     ):
         config = sim_config or uhc_sim_config()
         if pool is None:
             pool = OpponentPool(n_envs, seed=seed + 1, max_ticks=max_ticks)
+        # (view_delay.py): the other player seen late. "env" reads the UHC_VIEW_* variables, None is off.
+        from .view_delay import ViewDelay
+
+        self.view_delay = ViewDelay.from_env() if view_delay == "env" else view_delay
+        history = 0 if self.view_delay is None else int(self.view_delay.history)
         super().__init__(
             n_envs, pool, config, reward, max_ticks=max_ticks, seed=seed,
             round_rules=round_rules if round_rules is not None else RoundRules(),
-            interface=_interface(scripts, experts, max_ticks),
+            interface=_interface(scripts, experts, max_ticks, history),
         )
         self.rules = rules or UhcKitRules()
         self.uhc_reward = uhc_reward or UhcRewardConfig()
@@ -400,6 +421,25 @@ class UhcVecEnv(ArenaVecEnv):
         )
         self.hands = UhcHands(self.sim)
         self.sim.uhc_hands = self.hands
+        if self.view_delay is not None:
+            from .view_delay import OpponentView
+
+            self.opp_view = OpponentView(self.sim, self.view_delay, seed=seed)
+            self.sim.opp_view = self.opp_view
+        # diagnostic, off unless UHC_VIEW_OPP=min,max is set: the scripted opponent (seat 1) sees the learner
+        # that many ticks late too, so both sides play at human speed. Not used in training.
+        from .view_delay import ViewDelay as _ViewDelay
+
+        # (act_delay.py): the learner's actions land late the way the live bench's --reaction does it.
+        # Off unless UHC_ACT_DELAY=min,max (ticks) is set.
+        from .act_delay import ActionDelay as _ActionDelay
+
+        self.act_delay = _ActionDelay.from_env(n_envs, seed)
+        opp_cfg = _ViewDelay.opponent_from_env()
+        if opp_cfg is not None:
+            from .view_delay import OpponentView
+
+            self.opp_seat_view = OpponentView(self.sim, opp_cfg, seed=seed + 101, me=1)
         self._lost_seen = np.zeros(n_envs)
         self._hp_seen = np.zeros(n_envs)
         self._debt = np.zeros(n_envs)
@@ -483,18 +523,51 @@ class UhcVecEnv(ArenaVecEnv):
         deal_kits(self.sim, idx, self.rules, self.kit_rng)
         self.hands.reset(idx)
         self._sync_reward_state(idx)
+        view = self.__dict__.get("opp_view")
+        if view is not None:
+            view.start(idx)
+        seat_view = self.__dict__.get("opp_seat_view")
+        if seat_view is not None:
+            seat_view.start(idx)
+        act_delay = self.__dict__.get("act_delay")
+        if act_delay is not None:
+            act_delay.start(idx)
 
     def step_async(self, actions: np.ndarray) -> None:
+        self._obs_memo = None
         joined = np.asarray(actions, dtype=np.int64)
+        act_delay = self.__dict__.get("act_delay")
+        if act_delay is not None:
+            joined = act_delay.apply(self.sim, joined)
         self._actions = self.hands.apply(0, joined[:, :ITEM_HEAD], joined[:, ITEM_HEAD])
 
     def _before_step(self) -> None:
         super()._before_step()
-        self._aim_before = self.sim.aim_hits()[:, 0].copy()
+        hits = self.sim.aim_hits()
+        self._aim_before = hits[:, 0].copy()
+        # Seat 1's half goes to the opponents, which act on this same state next (`_opponent_actions`) and used to
+        # work out the same rays again in `opponents.read_facts`. Dropped once they have it.
+        self._aim_opponent = hits[:, 1].copy()
+
+    def _pool_act(self, only: np.ndarray | None = None) -> np.ndarray:
+        """`self.pool.act(sim, 1)`, handing it seat 1's aim from `_before_step` (and `only`) when the pool's act is
+        `OpponentPool.act`, which takes them. A pool with its own act (uhc_selfplay.SelfPlayPool) is called plainly."""
+        aim, self._aim_opponent = getattr(self, "_aim_opponent", None), None
+        seat_view = self.__dict__.get("opp_seat_view")
+        if seat_view is not None and (seat_view.delay > 0).any():
+            # diagnostic (UHC_VIEW_OPP, off by default): the scripted opponent sees the learner late too. Its
+            # aim is worked out again inside the view, from where it sees the learner.
+            with seat_view.seen():
+                if type(self.pool).act is OpponentPool.act:
+                    return self.pool.act(self.sim, 1, None, only)
+                return self.pool.act(self.sim, 1)
+        if type(self.pool).act is OpponentPool.act:
+            return self.pool.act(self.sim, 1, aim, only)
+        return self.pool.act(self.sim, 1)
 
     def _opponent_actions(self) -> np.ndarray:
         sim = self.sim
-        base = self.pool.act(sim, 1).copy()
+        base = self._pool_act().copy()
         codes = np.zeros(sim.n, dtype=np.int64)
         if self.opponent_eats:
             low = (sim.hp[:, 1] < OPPONENT_EAT_HEALTH) & (sim.items.count[:, 1, I.GOLDEN_APPLE] > 0)

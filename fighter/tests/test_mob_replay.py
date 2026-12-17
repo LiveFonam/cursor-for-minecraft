@@ -72,7 +72,8 @@ def steady_step(sim, ticks=60, keep=20) -> float:
 
 
 def fight(kind: int, distance: float) -> MobSim:
-    config = SimConfig(armor="none", arena_half=40.0, decisions_per_second=20)
+    # Recorded with the old default: the vanilla client and fixed knockback timing.
+    config = SimConfig(armor="none", arena_half=40.0, decisions_per_second=20, client_model="vanilla", knockback_timing="fixed")
     sim = MobSim(1, config, seed=0)
     sim.pos[:, 0] = 0.0
     sim.vel[:, 0] = 0.0

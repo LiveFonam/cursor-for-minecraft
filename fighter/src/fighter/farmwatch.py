@@ -401,18 +401,43 @@ def find_flags(window: dict, previous: dict, loop: dict | None, settings: WatchS
     return flags
 
 
+_FIT_LAYOUT: dict = {}
+
+
+def _fit_layout(sizes: np.ndarray, width: int) -> tuple[np.ndarray, np.ndarray]:
+    """Head starts and a (heads, widest) index into a mask with one False column appended at `width`."""
+    key = (tuple(sizes.tolist()), width)
+    layout = _FIT_LAYOUT.get(key)
+    if layout is None:
+        starts = np.concatenate([[0], np.cumsum(sizes)[:-1]]).astype(np.int64)
+        widest = int(sizes.max()) if len(sizes) else 0
+        index = np.full((len(sizes), widest), width, dtype=np.int64)
+        for head, (start, size) in enumerate(zip(starts.tolist(), sizes.tolist())):
+            index[head, :size] = np.arange(start, start + size)
+        layout = _FIT_LAYOUT[key] = (starts, index)
+    return layout
+
+
 def fit_to_mask(actions: np.ndarray, mask: np.ndarray, sizes) -> np.ndarray:
-    """Keep each chosen value the mask allows and take the first allowed one otherwise."""
+    """Keep each chosen value the mask allows and take the first allowed one otherwise.
+
+    All heads at once, where it was one pass per head: each head's slice of the mask is gathered into a
+    row padded with False, whose first True (argmax) is the first allowed choice, 0 if none, exactly as before.
+    """
     out = np.array(actions, dtype=np.int64)
-    rows = np.arange(len(out))
-    start = 0
-    for head, size in enumerate(np.asarray(sizes, dtype=np.int64)):
-        allowed = mask[:, start : start + size]
-        pick = out[:, head]
-        inside = (pick >= 0) & (pick < size)
-        ok = inside & allowed[rows, np.clip(pick, 0, size - 1)]
-        out[:, head] = np.where(ok, pick, allowed.argmax(axis=1))
-        start += size
+    sizes = np.asarray(sizes, dtype=np.int64)
+    heads = len(sizes)
+    if heads == 0 or len(out) == 0:
+        return out
+    mask = np.asarray(mask)
+    starts, index = _fit_layout(sizes, mask.shape[1])
+    pick = out[:, :heads]
+    inside = (pick >= 0) & (pick < sizes)
+    rows = np.arange(len(out))[:, None]
+    ok = inside & mask[rows, starts + np.clip(pick, 0, sizes - 1)]
+    padded = np.concatenate([mask, np.zeros((len(mask), 1), dtype=mask.dtype)], axis=1)
+    first = padded[:, index].argmax(axis=2)
+    out[:, :heads] = np.where(ok, pick, first)
     return out
 
 

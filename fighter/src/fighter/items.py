@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+import os
+
 import numpy as np
 
 from . import constants as C
@@ -61,6 +63,8 @@ GOLDEN_APPLE_ABSORPTION = (0, 2400)
 INSTANT_HEAL = 4.0
 
 PEARL_SPEED = 1.5
+# the spread of a thrown pearl or potion (Projectile.shoot, inaccuracy 1), the same as arrows.LAUNCH_SPREAD
+LAUNCH_SPREAD = 0.0172275
 PEARL_GRAVITY = 0.03
 PEARL_DRAG = 0.99
 PEARL_COOLDOWN = 20
@@ -132,6 +136,8 @@ class Kit:
     sword: str = "diamond"
     axe: str = "diamond"
     sharpness: int = 0
+    # Sharpness of the axe when it differs from the sword's (None is the same level).
+    axe_sharpness: int | None = None
     fire_aspect: int = 0
     knockback: int = 0
     power: int = 0
@@ -164,6 +170,15 @@ UHC_KIT = Kit(
         (BLOCK, 64),
     ),
 )
+
+# The live bench's kit (opt in with UHC_LIVE_KIT=1): bridge/uhc_bench.js deals a Sharpness 3 sword,
+# an axe with Efficiency only (no Sharpness) and Protection 3/2/2/3 diamond, where the simulator's kit has Sharpness 2
+# on both and Protection 2 everywhere. The difference favours an axe user (the UHC bot holds the axe 64 per cent of the
+# time live) over a sword user (Dominance holds the sword 83 per cent of the time).
+if os.environ.get("UHC_LIVE_KIT", "0") == "1":
+    from dataclasses import replace as _replace
+
+    UHC_KIT = _replace(UHC_KIT, protection=(3, 2, 2, 3), sharpness=3, axe_sharpness=0)
 
 KITS: dict[str, Kit] = {
     "leather": Kit(armor=full_set("leather")),
@@ -389,18 +404,27 @@ class Items:
         return _look(float(self.sim.yaw[env, seat]), float(self.sim.pitch[env, seat]))
 
     def _consume(self, env: int, seat: int, code: int) -> None:
+        """Finish eating or drinking.
+
+        The server finishes a use after the player's effects have ticked that tick (LivingEntity.tick runs baseTick,
+        with tickEffects, before updatingUsingItem), so an eaten or drunk effect first ticks on the next tick. Each
+        duration gets one extra tick here because the simulator's effects tick runs after this in the same tick.
+        Measured (Paper 1.21.11, 6 apples): Regeneration II heals 1, 26, 51 and 76 ticks after eating.
+        """
         combat = self.sim.combat
         self.count[env, seat, code] -= 1
         if code == GOLDEN_APPLE:
             combat.feed(env, seat, GOLDEN_APPLE_FOOD, GOLDEN_APPLE_SATURATION)
-            combat.add_effect(env, seat, REGENERATION, *GOLDEN_APPLE_REGEN)
-            combat.add_effect(env, seat, ABSORPTION, *GOLDEN_APPLE_ABSORPTION)
+            amp, ticks = GOLDEN_APPLE_REGEN
+            combat.add_effect(env, seat, REGENERATION, amp, ticks + 1)
+            amp, ticks = GOLDEN_APPLE_ABSORPTION
+            combat.add_effect(env, seat, ABSORPTION, amp, ticks + 1)
             return
         _name, effect, amp, duration = POTIONS[code - FIRST_POTION]
         if effect < 0:
             combat.heal(env, seat, INSTANT_HEAL * (1 << amp))
         else:
-            combat.add_effect(env, seat, effect, amp, duration)
+            combat.add_effect(env, seat, effect, amp, duration + 1)
 
     def _press(self, env: int, seat: int, code: int) -> None:
         if code == PEARL:
@@ -553,10 +577,7 @@ class Items:
         self.pearl_on[env, seat] = True
         self._live = True
         self.pearl_pos[env, seat] = self._eye(env, seat) - np.array([0.0, THROW_DROP, 0.0])
-        carried = self.sim.body.last_move[env, seat].copy()
-        if self.sim.on_ground[env, seat]:
-            carried[1] = 0.0
-        self.pearl_vel[env, seat] = self._look_of(env, seat) * PEARL_SPEED + carried
+        self.pearl_vel[env, seat] = self._throw_velocity(env, seat, PEARL_SPEED)
 
     def _throw_splash(self, env: int, seat: int, code: int) -> None:
         if self.splash_on[env, seat]:
@@ -566,8 +587,27 @@ class Items:
         self._live = True
         self.splash_kind[env, seat] = code - FIRST_SPLASH
         self.splash_pos[env, seat] = self._eye(env, seat) - np.array([0.0, THROW_DROP, 0.0])
-        pitch = float(self.sim.pitch[env, seat]) - SPLASH_PITCH_UP
-        self.splash_vel[env, seat] = _look(float(self.sim.yaw[env, seat]), pitch) * SPLASH_SPEED
+        self.splash_vel[env, seat] = self._throw_velocity(env, seat, SPLASH_SPEED, SPLASH_PITCH_UP)
+
+    def _throw_velocity(self, env: int, seat: int, speed: float, lift: float = 0.0) -> np.ndarray:
+        """Return a thrown item's launch velocity, vanilla Projectile.shootFromRotation with inaccuracy 1.
+
+        The direction keeps the look's horizontal part and lifts only its height (a splash potion goes 20 degrees
+        up), is normalized, gains the same random spread as an arrow on each axis, is scaled by the speed and adds
+        the thrower's last move (its height only in the air). Measured 24 real pearls at 0 to 60
+        degrees landed 0.5 to 1.5 blocks apart for the same aim, their launches 1.488 to 1.512 blocks a tick.
+        """
+        sim = self.sim
+        yaw = np.radians(float(sim.yaw[env, seat]))
+        pitch = np.radians(float(sim.pitch[env, seat]))
+        aim = np.array([-np.sin(yaw) * np.cos(pitch), -np.sin(pitch - np.radians(lift)), np.cos(yaw) * np.cos(pitch)])
+        aim = aim / np.sqrt((aim * aim).sum())
+        noise = sim.rng.random(6)
+        aim = aim + LAUNCH_SPREAD * (noise[:3] - noise[3:])
+        carried = sim.body.last_move[env, seat].copy()
+        if sim.on_ground[env, seat]:
+            carried[1] = 0.0
+        return aim * speed + carried
 
     def _use_rod(self, env: int, seat: int) -> None:
         if not self.hook_on[env, seat]:
@@ -589,7 +629,7 @@ class Items:
             owner = self.sim.pos[env, seat]
             hook = self.sim.pos[env, victim].copy()
             hook[1] += HOOK_BODY_FRACTION * float(self.sim.body.heights()[env, victim])
-            self.sim.combat.pull(env, victim, (owner - hook) * ROD_PULL)
+            self.sim.combat.pull_server(env, victim, (owner - hook) * ROD_PULL)
             self._spend_rod(env, seat, ROD_COST_PULL)
         elif state == HOOK_STUCK:
             self._spend_rod(env, seat, ROD_COST_GROUND)

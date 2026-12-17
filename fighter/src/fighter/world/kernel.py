@@ -83,8 +83,8 @@ _SIGNATURES: dict[str, tuple[object, list[object]]] = {
     "w_xp": (ct.c_int32, [P, I]),
     "w_pickup": (I, [P, DP, D, D, I32, I32, I32, I]),
     "pickup_ready_many": (None, [PP, I, I, DP, DP, DP, U8]),
-    "collide_many": (None, [PP, I, I, DP, DP, DP, DP, U8, D, DP, U8, U8]),
-    "fluid_box_many": (None, [PP, I, I, DP, DP, DP, DP, U8, DP, DP, I32]),
+    "collide_many": (None, [PP, I, I, DP, DP, DP, DP, U8, D, DP, U8, U8, U8]),
+    "fluid_box_many": (None, [PP, I, I, DP, DP, DP, DP, U8, DP, DP, I32, U8]),
     "contact_many": (None, [PP, I, I, DP, DP, DP, U8]),
     "ray_block_many": (None, [PP, I, I, DP, DP, D, U8, I32, I8, DP]),
     "ray_collide_many": (None, [PP, I, I, DP, DP, D, U8, I32, I8, DP]),
@@ -249,14 +249,24 @@ class Arenas:
         n: int = 1,
         seed: int = 0,
         memory_cap: int = ARENA_MEMORY_CAP,
-        client_model: str = "vanilla",
+        client_model: str | tuple[str, str] | None = None,
         config: WorldConfig = FULL,
     ):
+        if client_model is None:
+            from ..movement import DEFAULT_CLIENT_MODEL
+
+            client_model = DEFAULT_CLIENT_MODEL
         self._lib = lib()
         self.base = base
         self.n = n
         self.config = config
-        self.model = CLIENT_MODELS[client_model]
+        pair = (client_model, client_model) if isinstance(client_model, str) else tuple(client_model)
+        if len(pair) != 2:
+            raise ValueError(f"expected one client model or a pair, got {client_model!r}")
+        # Bodies of a fight between two clients pass their own model to collide_many and fluid_box_many. Everything
+        # else in the arena (items, mobs, the server's copy of a player) moves by the server's own rules, vanilla.
+        self.seat_models = (CLIENT_MODELS[pair[0]], CLIENT_MODELS[pair[1]])
+        self.model = self.seat_models[0] if pair[0] == pair[1] else CLIENT_MODELS["vanilla"]
         made = [
             self._lib.arena_new(base.handle, (seed * 1000003 + i) & (2**64 - 1), memory_cap, self.model, config.features)
             for i in range(n)
@@ -367,8 +377,12 @@ class Arenas:
         height: np.ndarray,
         was_ground: np.ndarray | None = None,
         step: float = 0.0,
+        models: np.ndarray | None = None,
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-        """Move boxes of shape (n, seats). Return position, axis contact bits and ground flags."""
+        """Move boxes of shape (n, seats). Return position, axis contact bits and ground flags.
+
+        `models` gives each box its client model code, else the arena's model is used.
+        """
         seats = pos.shape[1]
         out = np.empty_like(pos)
         contact = np.zeros(pos.shape[:2], dtype=np.uint8)
@@ -376,19 +390,30 @@ class Arenas:
         prior = None
         if was_ground is not None:
             prior = _ptr(np.ascontiguousarray(was_ground, dtype=np.uint8), ct.c_uint8)
+        codes = None if models is None else np.ascontiguousarray(models, dtype=np.uint8)
         self._lib.collide_many(
             self.handles, self.n, seats, _ptr(pos, ct.c_double),
             _ptr(np.ascontiguousarray(width, dtype=np.float64), ct.c_double),
             _ptr(np.ascontiguousarray(height, dtype=np.float64), ct.c_double),
             _ptr(np.ascontiguousarray(delta, dtype=np.float64), ct.c_double),
             prior, step, _ptr(out, ct.c_double), _ptr(contact, ct.c_uint8), _ptr(ground, ct.c_uint8),
+            None if codes is None else _ptr(codes, ct.c_uint8),
         )
         return out, contact, ground.astype(bool)
 
     def fluid_box_many(
-        self, pos: np.ndarray, width: np.ndarray, height: np.ndarray, eye_height: np.ndarray
+        self,
+        pos: np.ndarray,
+        width: np.ndarray,
+        height: np.ndarray,
+        eye_height: np.ndarray,
+        models: np.ndarray | None = None,
     ) -> dict[str, np.ndarray]:
-        """Return in water, in lava, eye flags, depth, summed flow and wet cell counts."""
+        """Return in water, in lava, eye flags, depth, summed flow and wet cell counts.
+
+        `models` gives each box its client model code for the flow, else the arena's model is used.
+        """
+        codes = None if models is None else np.ascontiguousarray(models, dtype=np.uint8)
         seats = pos.shape[1]
         shape = pos.shape[:2]
         flags = np.zeros(shape, dtype=np.uint8)
@@ -401,7 +426,7 @@ class Arenas:
             _ptr(np.ascontiguousarray(height, dtype=np.float64), ct.c_double),
             _ptr(np.ascontiguousarray(eye_height, dtype=np.float64), ct.c_double),
             _ptr(flags, ct.c_uint8), _ptr(depth, ct.c_double), _ptr(flow, ct.c_double),
-            _ptr(count, ct.c_int32),
+            _ptr(count, ct.c_int32), None if codes is None else _ptr(codes, ct.c_uint8),
         )
         return {
             "in_water": (flags & 1) > 0,

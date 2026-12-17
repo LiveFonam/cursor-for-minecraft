@@ -185,7 +185,7 @@ def test_the_pool_leaves_its_policies_out_of_a_checkpoint():
     """A torch policy must never be the thing that breaks a checkpoint.
 
     The UHC interface holds its input blocks as lambdas, so a UHC pool does not
-    pickle whatever is in it, and `__getstate__` keeps the policies out so
+    pickle today whatever is in it, and `__getstate__` keeps the policies out so
     that stays the only reason.
     """
     pool = S.SelfPlayPool(4, seed=3)

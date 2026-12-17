@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import deque
+from contextlib import nullcontext
 from dataclasses import dataclass
 
 import gymnasium as gym
@@ -80,6 +81,7 @@ class ArenaVecEnv(VecEnv):
         self.episode_return = np.zeros(n_envs)
         self.episode_length = np.zeros(n_envs, dtype=np.int64)
         self.results: deque[tuple[str, int]] = deque(maxlen=400)
+        self._obs_memo: tuple[np.ndarray, bytes] | None = None
         self._phi = np.zeros(n_envs)
         self.pool.assign(np.ones(n_envs, dtype=bool))
         self._phi = self._potential()
@@ -228,27 +230,85 @@ class ArenaVecEnv(VecEnv):
     def _after_step(self) -> None:
         return None
 
+    def _learner_view(self):
+        """The learner's view of the state (view_delay.py, opt in): the other player seen late while the learner's
+        observation, masks and scripts are built. With no view object this is a no-op, so nothing changes."""
+        view = self.__dict__.get("opp_view")
+        return nullcontext() if view is None else view.seen()
+
     def observe(self, rows: np.ndarray | None = None) -> np.ndarray:
         """Return the learner observation of all or the selected arenas."""
-        return np.clip(self.interface.observe(self.sim, 0, self.max_ticks, rows), -5.0, 5.0)
+        with self._learner_view():
+            return np.clip(self.interface.observe(self.sim, 0, self.max_ticks, rows), -5.0, 5.0)
 
     def action_masks(self) -> np.ndarray:
         """Return the learner action masks."""
-        return self.interface.masks(self.sim, 0, self.allowed)
+        obs = self._remembered_obs()
+        with self._learner_view():
+            if obs is not None:
+                return self.interface.masks(self.sim, 0, self.allowed, obs=obs)
+            return self.interface.masks(self.sim, 0, self.allowed)
+
+    # The observation once per step. An interface with expert slots (`uhc_experts.UhcLayeredInterface`,
+    # `reuses_obs`) builds the learner's observation inside its masks, and in training the masks are asked for
+    # right after `step_wait` (or `reset`) built that same observation from the same state. So the env keeps the
+    # observation it returned, with the bytes of every array the simulator holds, and hands it to the masks while
+    # those bytes are unchanged. A step in which any arena was reset keeps nothing (see the end of `step_wait`). Any step, reset or new actions drop it, and a state changed by hand (a test that
+    # moves a body or gives an item) changes the bytes, so the masks build their own again. Not covered: the seen
+    # block memory, which lives in the world kernel and only changes inside `sim.step` and `sim.reset` (or a
+    # direct `sim.update_sight()`, after which `forget_obs()` must be called before asking for masks).
+    def _state_bytes(self) -> bytes:
+        """Every numpy array of the simulator and its parts (not the world kernel), as one bytes object."""
+        parts: list[bytes] = []
+        seen: set[int] = set()
+        stack = [(self.sim, 2)]
+        while stack:
+            holder, depth = stack.pop()
+            for name, value in vars(holder).items():
+                if isinstance(value, np.ndarray):
+                    if id(value) not in seen:
+                        seen.add(id(value))
+                        parts.append(name.encode())
+                        parts.append(value.tobytes())
+                elif depth > 0 and name not in ("world", "view") and hasattr(value, "__dict__")                         and type(value).__module__.startswith("fighter") and not callable(value):
+                    stack.append((value, depth - 1))
+        return b"".join(parts)
+
+    def _remember_obs(self, obs: np.ndarray) -> None:
+        if getattr(self.interface, "reuses_obs", False) and getattr(self.interface, "max_ticks", None) == self.max_ticks:
+            self._obs_memo = (obs.copy(), self._state_bytes())
+
+    def _remembered_obs(self) -> np.ndarray | None:
+        memo = self._obs_memo
+        if memo is None:
+            return None
+        if self._state_bytes() != memo[1]:
+            self._obs_memo = None
+            return None
+        return memo[0]
+
+    def forget_obs(self) -> None:
+        """Drop the remembered observation, after changing state the byte check cannot see (the seen blocks)."""
+        self._obs_memo = None
 
     def reset(self) -> np.ndarray:
+        self._obs_memo = None
         mask = np.ones(self.num_envs, dtype=bool)
         self.sim.reset(mask)
         self._on_reset(mask)
         self._phi = self._potential()
         self.episode_return[:] = 0.0
         self.episode_length[:] = 0
-        return self.observe()
+        obs = self.observe()
+        self._remember_obs(obs)
+        return obs
 
     def step_async(self, actions: np.ndarray) -> None:
+        self._obs_memo = None
         self._actions = np.asarray(actions, dtype=np.int64)
 
     def step_wait(self):
+        self._obs_memo = None
         actions, extra = self.interface.split(self._actions)
         self._before_step()
         opponent = self._opponent_actions()
@@ -256,6 +316,12 @@ class ArenaVecEnv(VecEnv):
             self.interface.apply(self.sim, 0, extra, None)
         joined = np.stack([actions, opponent], axis=1)
         events = self.sim.step(joined)
+        view = self.__dict__.get("opp_view")
+        if view is not None:
+            view.record()
+        seat_view = self.__dict__.get("opp_seat_view")
+        if seat_view is not None:
+            seat_view.record()
         counts, edges = self._behaviour(actions, events)
         self.reward_terms = {}
         reward = self._reward(events, actions)
@@ -296,6 +362,11 @@ class ArenaVecEnv(VecEnv):
             self.episode_return[done] = 0.0
             self.episode_length[done] = 0
             obs[finished] = self.observe(finished)
+        else:
+            # Only a step without a reset: the rows of a reset arena are observed on their own, and that differs
+            # from observing every arena in signed zeros (measured: -0.0 against 0.0 in the arrow slots), so the
+            # mixed array is not what the masks would build.
+            self._remember_obs(obs)
         return obs, reward.astype(np.float32), done, infos
 
     def win_rate(self) -> float:

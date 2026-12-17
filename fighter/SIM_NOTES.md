@@ -45,7 +45,7 @@ reason for each one, and with the wiki figure they were checked against when the
 | Diamond sword | 7 damage, 1.6 attack speed | [Sword](https://minecraft.wiki/w/Sword) |
 | Diamond axe | 9 damage, 1.0 attack speed | [Axe](https://minecraft.wiki/w/Axe) |
 | Empty hand attack speed | 4 | [Attribute](https://minecraft.wiki/w/Attribute) |
-| Shield raise delay | blocks from the 5th tick after the press | [Shield](https://minecraft.wiki/w/Shield) |
+| Shield raise delay | blocks from the 5th tick after the press, or from the 4th in 35% of raises (see Model choices) | [Shield](https://minecraft.wiki/w/Shield) |
 | Shield arc | the half circle in front, pitch ignored | [Shield](https://minecraft.wiki/w/Shield) |
 | Axe disables shield | 100 ticks | [Shield](https://minecraft.wiki/w/Shield) |
 | Arrow gravity | 0.05 blocks per tick squared | [Arrow](https://minecraft.wiki/w/Arrow) |
@@ -72,10 +72,13 @@ reason for each one, and with the wiki figure they were checked against when the
 | Hit charge for crits | charge must be above 0.9 | Matches the 84.8% damage multiplier on the wiki. |
 | Diagonal movement | input is scaled to length 1 | Not stated on the pages read. |
 | Item use slowdown | input times 0.2 | Gives 0.863 m/s while a shield, bow or crossbow is in use. |
+| Shield raise phase | each raise blocks from the 5th tick after the press, or from the 4th with chance 0.35 (`SimConfig.shield_fast_raise`, `constants.SHIELD_FAST_RAISE_CHANCE`) | The server blocks once it has run 5 of its own ticks between the raise packet and the hit packet. Two clients' packets reach it on timers with their own phase and jitter, so counted in client ticks the delay was 4 in 6 of 17 real runs and 5 in 11 (physics bench, Paper and the vanilla server jar alike). Tick parity plays no part. Earlier recordings (tests/data/recorded_combat.json) gave 5 in 5 of 5 runs and replay with the chance at 0. What a player sees of a shield (the observation) keeps the fixed count. |
+| Knockback delivery | each melee hit's velocity first moves the victim 0, 1 or 2 ticks after the hit, drawn with shares 0.55, 0.34 and 0.11 (`constants.KNOCKBACK_DELAY_SPLIT`, `MoveConfig.knockback_timing="drawn"`, the default). `knockback_timing="fixed"` gives the old rule, 0 ticks for a vanilla client and 1 for mineflayer (`constants.MINEFLAYER_KNOCKBACK_DELAY`), and `knockback_delay` fixes it outright | When the packet moves the victim depends on the server's load and the clients' timers, not on the client. 133 real melee hits on a still victim, read directly (physics bench): 73 at 0, 45 at 1, 15 at 2. The victim's flight after it lands matches the simulator's to 0.0001 blocks on Paper and on the vanilla server jar. Projectile and mob hits land with no further delay under the drawn timing, as the vanilla client had them. Measured (c4m-fidelity): an arrow's knockback first moved the still victim 1, 2, 1, 1, 2, 2 server ticks after the hit on Paper 1.21.11 and 1, 1, 1, 1, 1, 2 on the vanilla server (standing melee 1, 0, 1, 1, 0, 1 and 1, 1, 1, 1, 2, 1). The drawn timing lands every projectile hit 1 tick after it, which is early by 0.33 ticks on average. `knockback_timing="tracked"` (opt in, or `FIGHTER_KB_TIMING=tracked`) adds the melee draw to projectile and mob hits, so they land 1, 2 or 3 ticks after the hit (mean 1.55). |
+| Client per seat | `client_model` takes one name or a pair, seat 0 then seat 1. The default is ("mineflayer", "vanilla") (`movement.DEFAULT_CLIENT_MODEL`): seat 0 is our bot, a mineflayer client live, seat 1 a person on the vanilla client. "vanilla" gives the old default | Each seat moves, sprints, swims, collides, takes knockback and slows after its own hits by its own client's rules. The world's items, mobs and the server's copy of a player use the vanilla rules in a mixed fight. |
 | Sprint restart | a held key keeps the body running after a sprint hit, and the next sprint hit needs a new press | The server clears its sprint flag on the hit and sets it again only when the client starts a new sprint. Each later charged hit still slows the running client by 0.6, with no sprint knockback. `MoveConfig.sprint_restart` turns the running part off. |
 | Knockback inside the hurt window | only the hit that opens the window pushes | Matches recorded hits at every gap from 1 to 12 ticks. |
-| Player collision | overlapping boxes push apart by 0.05, scaled by the larger axis offset | Applied after drag. |
-| Arrow launch | no random spread and no inherited shooter speed | A simplification. |
+| Player collision | overlapping boxes push apart by 0.05, scaled by the larger axis offset, only for vanilla seats | Applied after drag. Each client pushes only its own player and mineflayer never does (a mineflayer bot walked straight through a still mineflayer bot). |
+| Arrow launch | the unit look plus the spread below, times the draw speed, plus the shooter movement below | Vanilla's Projectile.getMovementToShoot and shootFromRotation. The physics bench read 3.016 to 3.024 blocks a tick for 3 real full draws, the simulator 2.950 to 3.051 over 400 shots, mean 3.000. |
 | Arrow launch point | feet plus eye height minus 0.1 | Matches recorded server shots. |
 | Arrow launch spread | each axis of the unit look gains 0.0172275 * (U1 - U2) before scaling by speed | Matches the spread of recorded server shots. |
 | Shooter movement in a launch | a bow adds the shooter's x and z speed, and y speed when airborne. A crossbow adds nothing | Matches recorded shots from walking, strafing, sprinting and jumping shooters. |
@@ -84,7 +87,7 @@ reason for each one, and with the wiki figure they were checked against when the
 | Hit margin | the target box grows by (age - 2) / 20 on each side, at most 0.3 | Recorded blocked arrows stop on the bare box at age 2. Larger ages are not separated by the recordings. |
 | Segment entry | a segment that starts inside a box does not hit it | Recorded blocked arrows fly out of the grown box without a second hit. |
 | Blocked or undamaging hit | the arrow stays at the contact point and continues with velocity times -0.1 | Matches recorded blocked arrows. |
-| Blocked hit on the player | knockback and the hurt window apply, remembered damage stays 0 | Matches recorded blocked arrows. |
+| Blocked hit on the player | the hurt window applies and remembered damage stays 0, the knockback reaches only the server's copy | The server never marks a fully blocked player hurt, so no velocity packet goes out (0 of 19 blocked arrows moved the player on Paper 1.21.11). |
 | Landing | the arrow stops at the contact point minus 0.05 times the sign of each velocity axis | Matches 103 recorded landings. |
 | Arrows in the ground | 24 per arena, the oldest is replaced, removed after 1200 ticks | The limit is a batch size. The lifetime follows the wiki. |
 | Shake before pickup | 7 ticks | Matches recorded pickups. |
@@ -103,7 +106,7 @@ replays real server recordings stored in `tests/data/recorded_combat.json`.
 | Melee knockback | 0.4 from attacker to victim, then a push along the attacker view of 0.5 for a sprint hit plus the Knockback enchantment strength |
 | Server velocity | Each player has a server copy that knockback starts from. A player hit restores it afterward |
 | Server copy lift-off | With the vanilla client on every profile, a key jump from standing reaches the copy 2 ticks later, and a knockback lift or a jump right after landing reaches it after 1 tick. The copy takes 0.42 with no gravity step on that tick. It lands when the previous client height plus its vertical speed reaches the ground, which `surface` and `full` find with a downward collision query |
-| Sprint and items | On the vanilla client a running sprint continues through item use, and item use blocks a new sprint start |
+| Sprint and items | On both clients a running sprint continues through item use, and item use blocks a new sprint start (the live bot's bridge copies the vanilla rule, measured with mineflayer) |
 | Sprint in water | Starting a sprint needs the eye under water on the previous tick. A swimmer keeps sprinting against a wall and its vertical speed is pulled toward its look |
 | Crossbow reload | After a shot, loading can start 4 ticks later, with the key held or pressed again |
 | Sprint and food | With hunger on, the vanilla client needs more than 6 food to sprint |
@@ -113,15 +116,16 @@ replays real server recordings stored in `tests/data/recorded_combat.json`.
 | Crit | Charge above 0.9, fall distance above 0, off the ground, not sprinting, not in water or a web |
 | Damage order | Weapon and Strength, charge, crit, Sharpness, hurt window, armor, Protection, absorption, health |
 | Protection | 4% a point, at most 20 points |
-| Thrown pearl and potion | Start 0.1 under the eye and first move on the next tick. Each tick applies gravity, then drag, then moves |
+| Thrown pearl and potion | Start 0.1 under the eye and first move on the next tick. Each tick applies gravity, then drag, then moves. The launch follows shootFromRotation: the look (a potion lifted 20 degrees in height only), normalized, plus an arrow's random spread, times the speed, plus the thrower's last move |
+| Fishing rod pull | Reeling in a hooked player changes only the server's copy, the client never moves (18 of 18 reels) |
 | Break delay | 5 ticks after a slow break, counted only on ticks spent digging at a block. A block that breaks at once ignores it |
 | Shallow current | Below 0.4 blocks of fluid, the push is scaled by the depth |
 | Fall damage | floor(distance - 3), ignoring armor |
-| Lava | 4 damage through armor, burning for 300 ticks |
+| Lava | 4 damage through armor, burning for 300 ticks. Fire Protection scales a fire's length by 1 plus the float32 modifiers (-0.15 a level a piece), rounded up |
 | Fire block | 1 damage, burning for 160 ticks once the fire count reaches 0 |
-| Burning | 1 damage whenever the fire count is divisible by 20, ignoring armor |
-| Hunger | Food 20, saturation 5, spent 1 for every 4 exhaustion |
-| Golden apple | 32 ticks, food 4, saturation 9.6, Regeneration II for 100 ticks, Absorption I for 2400 ticks |
+| Burning | 1 damage whenever the fire count is divisible by 20, ignoring armor. The fire tick runs before the blocks a body is in, so a burning body that enters water takes that tick's damage first. A body that is not on fire and did not just catch fire rests at -20 |
+| Hunger | Food 20, saturation 5, spent 1 for every 4 exhaustion. A move costs its length in whole centimetres times 0.1 a block when sprinting on the ground, 0.01 in water, nothing in the air. Leaving the ground upward costs 0.2 sprinting, else 0.05. Float32 rates |
+| Golden apple | 32 ticks, food 4, saturation 9.6, Regeneration II for 100 ticks, Absorption I for 2400 ticks. An eaten or drunk effect first ticks on the tick after the meal |
 
 Item use goes through `Sim.items.input`, an array of item codes that defaults to no item.
 Items that change blocks call the world API and do nothing when the simulator has no world.
@@ -142,6 +146,8 @@ Items that change blocks call the world API and do nothing when the simulator ha
 | Silk Touch and shears | Silk Touch drops the block itself. Shears keep leaves and cobwebs. Neither gives experience |
 | Experience | Coal 0 to 2, redstone 1 to 5, lapis 2 to 5, diamond 3 to 7. Raw metal ores give none |
 | Held tools | `Items.give_tool` holds a tool that digs in place of the weapon until it breaks. A held axe cuts at its own tier |
+| Bucket rays | A bucket ray that starts inside a block's outline (the eye in a cobweb) hits that block on the face opposite the look's main axis, so water goes above or behind the head and an empty bucket scoops nothing. The pickup ray meets a source as its 8/9 high fluid shape (the whole cell under the same fluid), 4.5 blocks from the eye, and passes flowing fluid. Measured on Paper and vanilla 1.21.11 (c4m-fidelity, 31 and 34) |
+| Fluid flow down | A fluid never flows down into its own kind, so a source over its own fluid spreads to the sides (WaterFluid and LavaFluid canBeReplacedWith). Flowing water washes a cobweb away and drops 1 string (measured) |
 
 ## Tick order
 
@@ -162,7 +168,9 @@ Each tick runs these steps.
 
 ## World profiles
 
-`SimConfig.profile` selects `arena` (a flat fight with no world object), `surface` (gentle terrain and light forest) or `full` (terrain, caves, ores and fluids). `client_model` goes to both the bodies and the world, and `vanilla` is the default.
+`SimConfig.profile` selects `arena` (a flat fight with no world object), `surface` (gentle terrain and light forest) or `full` (terrain, caves, ores and fluids). `client_model` goes to both the bodies and the world, and ("mineflayer", "vanilla") is the default. A pair of models gives each seat its own client, and the world then takes each body's model in its collision and current calls. A mineflayer body senses water and lava by its own client's rule (the world's fluid code 3): any water cell its box (raised 0.4) reaches counts whatever the surface height, with the full current, and a lava cell counts inside the box narrowed by 0.1 (prismarine-physics, measured against mineflayer on Paper 1.21.11).
+
+The attack charge phase is opt in (`SimConfig.charge_phase` or `FIGHTER_CHARGE_PHASE=1`): each melee hit counts its charge one tick less or more with shares 0.167, 0.598, 0.235 (`constants.CHARGE_PHASE_SPLIT`, 132 real hits k = 2 to 12 client ticks after a swing on Paper and the vanilla server). The GPU leaves those decisions to the CPU.
 
 ## Inputs and sight
 

@@ -15,7 +15,8 @@ DOWN = (0.0, -1.0, 0.0)
 
 
 def duel(distance=2.0):
-    sim = Sim(1, SimConfig(armor="none", arena_half=50.0, start_arrows=0), seed=0)
+    # The rules here are the vanilla client's, so both seats run it.
+    sim = Sim(1, SimConfig(armor="none", arena_half=50.0, start_arrows=0, client_model="vanilla"), seed=0)
     sim.pos[0, 0] = (0.0, 0.0, 0.0)
     sim.pos[0, 1] = (0.0, 0.0, distance)
     sim.yaw[0] = (0.0, 180.0)
@@ -138,8 +139,8 @@ def test_shallow_current_scales_with_depth(level):
 def pool_sim(pitch):
     raw = flat_raw(32)
     raw[:, :, yi(Y) : yi(Y) + 4] = B.WATER_SOURCE
-    world = make(raw, n=1)
-    sim = Sim(1, SimConfig(armor="none", arena_half=16.0, start_arrows=0), seed=0)
+    world = make(raw, n=1, client_model="vanilla")
+    sim = Sim(1, SimConfig(armor="none", arena_half=16.0, start_arrows=0, client_model="vanilla"), seed=0)
     sim.attach_world(world)
     sim._rotation_ticks = 1
     sim.pos[0, 0] = (16.5, Y + 0.5, 8.5)

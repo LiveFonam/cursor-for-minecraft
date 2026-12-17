@@ -11,6 +11,7 @@ import numpy as np
 from . import actions as A
 from . import constants as C
 from . import items as I
+from . import loops
 from . import obs as shared
 from .interface import InputBlock, Interface
 from .sim import Sim
@@ -133,6 +134,16 @@ def _nearest(crop: np.ndarray, kind: int) -> np.ndarray:
     return np.where(crop == kind, _GRID, limit).min(axis=(1, 2, 3)) / limit
 
 
+# The slot of each memory class under the crosshair, as the loop in `_crosshair` picks it.
+_TARGET_SLOT = np.full(256, 6, dtype=np.int64)
+_TARGET_SLOT[UNKNOWN] = 0
+_TARGET_SLOT[AIR_CLASS] = 1
+_TARGET_SLOT[WATER_CLASS] = 2
+_TARGET_SLOT[LAVA_CLASS] = 3
+_TARGET_SLOT[COBWEB_CLASS] = 4
+_TARGET_SLOT[FIRE_CLASS] = 5
+
+
 def _crosshair(sim: Sim, seat: int, rows: np.ndarray | None = None) -> np.ndarray:
     """Return the seen class under the crosshair as one of seven kinds."""
     picked = np.arange(sim.n) if rows is None else np.asarray(rows)
@@ -140,6 +151,12 @@ def _crosshair(sim: Sim, seat: int, rows: np.ndarray | None = None) -> np.ndarra
     view = sim.world_view()
     eyes = sim.eyes()[:, seat]
     looks = sim.look()[:, seat]
+    if loops.view_plain(view):
+        # One C call runs the world kernel's own view_target for every row, the loop below made one
+        # ctypes call per arena. Same function, same arguments, so the same kinds.
+        kinds = loops.target_rows(view._arenas, picked, seat, eyes[picked], looks[picked])
+        out[np.arange(len(picked)), _TARGET_SLOT[kinds]] = 1.0
+        return out
     for row, env in enumerate(picked.tolist()):
         kind = view.target(env, seat, eyes[env], looks[env])
         if kind == UNKNOWN:
@@ -171,25 +188,36 @@ def world_features(sim: Sim, seat: int, rows: np.ndarray | None = None) -> np.nd
     eyes = sim.eyes()[at, seat, 1]
     feet = np.floor(sim.pos[at, seat, 1]).astype(np.int64) - np.floor(eyes).astype(np.int64)
     shift = np.rint(sim.yaw[at, seat] / 45.0).astype(np.int64)
-    free_feet, unknown_feet, cells = _fan(crop, shift, feet)
-    free_eye, unknown_eye, _ = _fan(crop, shift, np.zeros(count, dtype=np.int64))
+    if loops.ENABLED:
+        # the fans, columns and nearest searches below in one C pass over the crops (loops.world_cells),
+        # integer lookups in the same tables and the same divisions, so the same inputs.
+        fan_free, fan_unknown, first, col_free, col_unknown, nearest = loops.world_cells(
+            crop, shift, feet, SOLID_BY_CLASS, _GRID, float(_GRID.max()), _DIR_X, _DIR_Z,
+            (WATER_CLASS, LAVA_CLASS, COBWEB_CLASS))
+        blocks = (fan_free[:, 0], fan_unknown[:, 0], fan_free[:, 1], fan_unknown[:, 1])
+        column = (col_free[:, 0], col_unknown[:, 0], col_free[:, 1], col_unknown[:, 1])
+        near = (nearest[:, 0], nearest[:, 1], nearest[:, 2])
+    else:
+        free_feet, unknown_feet, cells = _fan(crop, shift, feet)
+        free_eye, unknown_eye, _ = _fan(crop, shift, np.zeros(count, dtype=np.int64))
+        blocks = (free_feet, unknown_feet, free_eye, unknown_eye)
+        down, down_unknown = _column(crop, feet - 1, -1)
+        up, up_unknown = _column(crop, np.ones(count, dtype=np.int64), 1)
+        column = (down, down_unknown, up, up_unknown)
+        near = tuple(_nearest(crop, kind) for kind in (WATER_CLASS, LAVA_CLASS, COBWEB_CLASS))
+        first = cells[:, :, 0]
     at = 0
-    for block in (free_feet, unknown_feet, free_eye, unknown_eye):
+    for block in blocks:
         out[:, at : at + NUM_DIRECTIONS] = block
         at += NUM_DIRECTIONS
-    down, down_unknown = _column(crop, feet - 1, -1)
-    up, up_unknown = _column(crop, np.ones(count, dtype=np.int64), 1)
-    out[:, at] = down
-    out[:, at + 1] = down_unknown
-    out[:, at + 2] = up
-    out[:, at + 3] = up_unknown
-    at += 4
+    for value in column:
+        out[:, at] = value
+        at += 1
     out[:, at : at + TARGET_KINDS] = _crosshair(sim, seat, rows)
     at += TARGET_KINDS
-    for kind in (WATER_CLASS, LAVA_CLASS, COBWEB_CLASS):
-        out[:, at] = _nearest(crop, kind)
+    for value in near:
+        out[:, at] = value
         at += 1
-    first = cells[:, :, 0]
     bad = (first == LAVA_CLASS) | (first == COBWEB_CLASS) | (first == FIRE_CLASS) | (first == UNKNOWN)
     out[:, at : at + NUM_DIRECTIONS] = ~bad & ~SOLID_BY_CLASS[first]
     return out
@@ -291,14 +319,19 @@ class UhcInterface(Interface):
     The simulator it reads must carry its hands as `sim.uhc_hands`.
     """
 
-    def __init__(self) -> None:
-        super().__init__(
-            inputs=(
-                InputBlock("uhc_body", BODY_DIM, lambda sim, seat, rows: body_features(sim, sim.uhc_hands, seat, rows)),
-                InputBlock("uhc_world", WORLD_DIM, world_features),
-            ),
-            heads=(A.Head("item", NUM_ITEM_ACTIONS),),
+    def __init__(self, history: int = 0) -> None:
+        blocks = (
+            InputBlock("uhc_body", BODY_DIM, lambda sim, seat, rows: body_features(sim, sim.uhc_hands, seat, rows)),
+            InputBlock("uhc_world", WORLD_DIM, world_features),
         )
+        if history:
+            # (view_delay.py): past snapshots of the other player after the 247, read from the simulator's
+            # opponent view. 0 keeps the old 247 layout exactly.
+            from .view_delay import HISTORY_FEATURES, history_block
+
+            blocks = blocks + (InputBlock("opp_history", HISTORY_FEATURES * int(history), history_block),)
+        self.history = int(history)
+        super().__init__(inputs=blocks, heads=(A.Head("item", NUM_ITEM_ACTIONS),))
 
     def masks(
         self, sim, seat: int, allowed_weapons: np.ndarray | None = None, rows: np.ndarray | None = None

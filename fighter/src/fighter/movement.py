@@ -12,6 +12,7 @@ sprint hit needs the key released and pressed again.
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 
 import numpy as np
@@ -20,6 +21,26 @@ from . import actions as A
 from . import constants as C
 
 CLIENT_MODELS = ("vanilla", "mineflayer")
+# The world kernel's code for each client model (world/kernel.py CLIENT_MODELS).
+MODEL_CODES = {"vanilla": 0, "mineflayer": 1}
+# The world kernel's fluid sense code of each client model (world/kernel.c fluid_box_many): 3 is mineflayer's own
+# rule, measured (a body in shallow flowing water feels the full current, the vanilla height test
+# does not apply).
+SENSE_CODES = {"vanilla": 0, "mineflayer": 3}
+# The client of each seat when a config names none: seat 0 is our bot, a mineflayer client in live play, and seat 1
+# the opponent, a person on the vanilla client. "vanilla" for both seats is the old default.
+DEFAULT_CLIENT_MODEL = ("mineflayer", "vanilla")
+# How a hit's knockback reaches the victim's client when a config names no timing: "drawn" lands a melee hit's 0, 1
+# or 2 ticks after the hit with `constants.KNOCKBACK_DELAY_SPLIT`, "fixed" after each client's fixed delay (the old rule).
+# "tracked" (opt in) is "drawn" for melee hits and gives projectile and mob hits the same drawn delay.
+# A projectile hit happens in the server's entity tick, after the players moved, and its velocity goes out with the
+# entity tracker, so it lands 1, 2 or 3 ticks after the hit where a melee hit lands 0, 1 or 2 (measured on Paper
+# 1.21.11: an arrow's knockback first moved the still victim 1, 2, 1, 1, 2, 2 server ticks after the hit, a standing
+# melee hit's 1, 0, 1, 1, 0, 1, in the same session; "drawn" lands every projectile hit 1 tick after it).
+# FIGHTER_KB_TIMING sets the default.
+DEFAULT_KNOCKBACK_TIMING = os.environ.get("FIGHTER_KB_TIMING", "drawn")
+KNOCKBACK_TIMINGS = ("drawn", "fixed", "tracked")
+KNOCKBACK_TIMING_STREAM = 0x4B42
 
 SNEAK_HEIGHT = 1.5
 SNEAK_EYE = 1.27
@@ -93,38 +114,101 @@ PUSH_STRENGTH = 0.05
 PUSH_MIN_AXIS = 0.01
 
 
+def seat_models(model) -> tuple[str, str]:
+    """Return the client model of each seat from one model name or a pair of them."""
+    pair = (model, model) if isinstance(model, str) else tuple(model)
+    if len(pair) != 2 or any(name not in CLIENT_MODELS for name in pair):
+        raise ValueError(f"unknown client model {model!r}, expected one of {CLIENT_MODELS} or a pair of them")
+    return pair
+
+
+def normal_model(model) -> str | tuple[str, str]:
+    """Return one name when both seats share a client model, else the pair."""
+    first, second = seat_models(model)
+    return first if first == second else (first, second)
+
+
 @dataclass
 class MoveConfig:
     """Body settings.
 
-    client_model: "vanilla" or "mineflayer", the client that moves the body.
+    client_model: "vanilla" or "mineflayer", the client that moves the body, or a pair
+        such as ("mineflayer", "vanilla") for a seat 0 and a seat 1 on different clients.
+        None uses `DEFAULT_CLIENT_MODEL`.
     sprint_restart: a held sprint key keeps the body running after a sprint hit.
-    knockback_delay: ticks before knockback reaches the client. None uses the
-        client model's value, 0 for vanilla and 1 for mineflayer.
+    knockback_delay: ticks before knockback reaches the client, one number or one per
+        seat, for every hit. None uses the knockback timing.
+    knockback_timing: "drawn" draws each melee hit's landing tick from
+        `constants.KNOCKBACK_DELAY_SPLIT` and lands projectile and mob hits with no delay.
+        "fixed" uses each seat's client model for every hit, 0 for vanilla and 1 for
+        mineflayer (the old rule). None uses `DEFAULT_KNOCKBACK_TIMING`.
     ceiling: height of a flat arena ceiling, or None for an open arena.
     server_copy: knockback starts from the server's copy of the velocity instead of
         the body's velocity. None uses `constants.KNOCKBACK_FROM_SERVER_COPY`.
     """
 
-    client_model: str = "vanilla"
+    client_model: str | tuple[str, str] | None = None
     sprint_restart: bool = True
-    knockback_delay: int | None = None
+    knockback_delay: int | tuple[int, int] | None = None
+    knockback_timing: str | None = None
     ceiling: float | None = None
     server_copy: bool | None = None
 
     def __post_init__(self) -> None:
-        if self.client_model not in CLIENT_MODELS:
-            raise ValueError(f"unknown client model {self.client_model!r}, expected one of {CLIENT_MODELS}")
+        if self.client_model is None:
+            self.client_model = DEFAULT_CLIENT_MODEL
+        self.client_model = normal_model(self.client_model)
+        if self.knockback_timing is None:
+            self.knockback_timing = DEFAULT_KNOCKBACK_TIMING
+        if self.knockback_timing not in KNOCKBACK_TIMINGS:
+            raise ValueError(f"unknown knockback timing {self.knockback_timing!r}, expected one of {KNOCKBACK_TIMINGS}")
+
+    @property
+    def drawn(self) -> bool:
+        """Return whether each melee hit draws the tick its knockback lands."""
+        return self.knockback_timing in ("drawn", "tracked") and self.knockback_delay is None
+
+    @property
+    def tracked(self) -> bool:
+        """Return whether projectile and mob hits draw a landing tick one later than a melee hit's."""
+        return self.knockback_timing == "tracked" and self.knockback_delay is None
+
+    @property
+    def models(self) -> tuple[str, str]:
+        """Return the client model of each seat."""
+        return seat_models(self.client_model)
+
+    @property
+    def mixed(self) -> bool:
+        """Return whether the two seats run different clients."""
+        return not isinstance(self.client_model, str)
 
     @property
     def vanilla(self) -> bool:
+        """Return whether both seats run the vanilla client."""
         return self.client_model == "vanilla"
 
     @property
-    def delay(self) -> int:
+    def vanilla_seats(self) -> np.ndarray:
+        """Return which seats run the vanilla client, shape (2,)."""
+        return np.array([name == "vanilla" for name in self.models])
+
+    def seat_vanilla(self, seat: int) -> bool:
+        """Return whether one seat runs the vanilla client."""
+        return self.models[seat] == "vanilla"
+
+    @property
+    def delays(self) -> tuple[int, int]:
+        """Return the knockback delay of each seat's client."""
         if self.knockback_delay is not None:
-            return self.knockback_delay
-        return 0 if self.vanilla else C.MINEFLAYER_KNOCKBACK_DELAY
+            chosen = self.knockback_delay
+            return (int(chosen), int(chosen)) if np.isscalar(chosen) else (int(chosen[0]), int(chosen[1]))
+        return tuple(0 if name == "vanilla" else C.MINEFLAYER_KNOCKBACK_DELAY for name in self.models)
+
+    @property
+    def delay(self) -> int:
+        """Return the knockback delay when both seats share it, else the longer one."""
+        return max(self.delays)
 
     @property
     def tracks_server(self) -> bool:
@@ -139,7 +223,7 @@ class Bodies:
     `sneak`, `speed_level` and `knockback_level` are simulator inputs and default to off.
     """
 
-    def __init__(self, n: int, config: MoveConfig):
+    def __init__(self, n: int, config: MoveConfig, seed: int = 0):
         shape = (n, 2)
         self.cfg = config
         self.sneak = np.zeros(shape, dtype=bool)
@@ -163,6 +247,23 @@ class Bodies:
         self.width = np.full(shape, C.PLAYER_WIDTH)
         self._height = np.full(shape, C.PLAYER_HEIGHT)
         self._eye = np.full(shape, C.EYE_HEIGHT)
+        # The client rules of each seat. With one client for both seats `vanilla` is a plain bool and the world
+        # calls use the arena's own model. With two clients it is a per seat mask and the world calls get each
+        # body's model code.
+        self.mixed = config.mixed
+        self.vanilla = config.vanilla_seats if config.mixed else config.vanilla
+        self.model_codes = None
+        # The codes the movement's fluid sense passes to the world: 3 for a mineflayer body (its own client rule)
+        self.sense_codes = None
+        # Draws of the tick each knockback lands, from their own stream so the fight's other draws stay as they were.
+        self.timing_rng = np.random.default_rng([int(seed) & 0xFFFFFFFF, KNOCKBACK_TIMING_STREAM])
+        self._landing_cut = np.cumsum(C.KNOCKBACK_DELAY_SPLIT)[:-1]
+        if config.mixed:
+            codes = np.array([MODEL_CODES[name] for name in config.models], dtype=np.uint8)
+            self.model_codes = np.ascontiguousarray(np.tile(codes, (n, 1)))
+        if config.mixed or not config.vanilla:
+            codes = np.array([SENSE_CODES[name] for name in config.models], dtype=np.uint8)
+            self.sense_codes = np.ascontiguousarray(np.tile(codes, (n, 1)))
 
     def reset(self, idx: np.ndarray) -> None:
         """Clear the state of the selected arenas."""
@@ -206,13 +307,21 @@ class Sense:
             self.depth = self.flow = self.count = None
             self.any_fluid = False
             return
-        if body.cfg.vanilla:
+        if body.mixed:
+            inset = np.where(body.vanilla, 0.0, MINEFLAYER_FLUID_INSET)
+            lifted = sim.pos.copy()
+            lifted[..., 1] += inset
+            info = world.fluid_box_many(
+                lifted, body.width, heights - 2.0 * inset, body.eyes() - inset, models=body.sense_codes
+            )
+        elif body.cfg.vanilla:
             info = world.fluid_box_many(sim.pos, body.width, heights, body.eyes())
         else:
             lifted = sim.pos.copy()
             lifted[..., 1] += MINEFLAYER_FLUID_INSET
             info = world.fluid_box_many(
-                lifted, body.width, heights - 2.0 * MINEFLAYER_FLUID_INSET, body.eyes() - MINEFLAYER_FLUID_INSET
+                lifted, body.width, heights - 2.0 * MINEFLAYER_FLUID_INSET, body.eyes() - MINEFLAYER_FLUID_INSET,
+                models=body.sense_codes,
             )
         self.water = info["in_water"]
         self.lava = info["in_lava"] & ~info["in_water"]
@@ -223,11 +332,22 @@ class Sense:
         self.flow = info["flow"]
         self.count = info["count"]
 
-    def push(self, vel: np.ndarray, vanilla: bool) -> None:
-        """Add the push of water and lava currents to the velocity."""
-        if self.any_fluid:
+    def push(self, vel: np.ndarray, vanilla) -> None:
+        """Add the push of water and lava currents to the velocity.
+
+        `vanilla` is a bool, or a per seat mask when the seats run different clients.
+        """
+        if not self.any_fluid:
+            return
+        if not isinstance(vanilla, np.ndarray):
             _flow_push(vel, self.flow[..., :3], self.count[..., 0], WATER_FLOW_PUSH, vanilla)
             _flow_push(vel, self.flow[..., 3:], self.count[..., 1], LAVA_FLOW_PUSH, vanilla)
+            return
+        for seat in (0, 1):
+            rule = bool(vanilla[seat])
+            column = vel[:, seat]
+            _flow_push(column, self.flow[:, seat, :3], self.count[:, seat, 0], WATER_FLOW_PUSH, rule)
+            _flow_push(column, self.flow[:, seat, 3:], self.count[:, seat, 1], LAVA_FLOW_PUSH, rule)
 
 
 def _flow_push(vel: np.ndarray, flow: np.ndarray, count: np.ndarray, scale: float, vanilla: bool) -> None:
@@ -329,12 +449,16 @@ def take_knockback(
     sprint: np.ndarray | None = None,
     level: np.ndarray | None = None,
     punch: np.ndarray | None = None,
+    client: bool = True,
 ) -> None:
     """Knock back the selected victims.
 
     A melee hit passes `sprint` and its result goes straight to the client, leaving
     the server copy unchanged. A projectile hit passes None, can add Punch, takes one
-    server travel step and replaces the server copy.
+    server travel step and replaces the server copy. `client=False` (an arrow stopped
+    by a shield) changes only the server copy: the server knocks the player back but
+    never marks it hurt, so no velocity packet is sent and the client does not move
+    (measured 0 of 19 blocked arrows moved the player, Paper 1.21.11).
     """
     body = sim.body
     idx = np.flatnonzero(fresh)
@@ -361,8 +485,45 @@ def take_knockback(
         vy = (vy - C.GRAVITY) * C.VERTICAL_DRAG
         if body.cfg.tracks_server:
             _store_server_copy(sim, idx, victim, hx, vy, hz, np.ones(len(idx), dtype=bool))
+        if not client:
+            return
 
-    delay = body.cfg.delay
+    if body.cfg.drawn and sprint is not None:
+        # When the server's velocity packet moves the victim depends on the server's load and both clients' timers,
+        # not on the client: 0, 1 or 2 ticks after a melee hit (constants.KNOCKBACK_DELAY_SPLIT).
+        delay = np.searchsorted(body._landing_cut, body.timing_rng.random(len(idx)), side="right")
+        now = delay == 0
+        sim.vel[idx[now], victim, 0] = hx[now]
+        sim.vel[idx[now], victim, 1] = vy[now]
+        sim.vel[idx[now], victim, 2] = hz[now]
+        later = ~now
+        if later.any():
+            rows = idx[later]
+            body.pending[rows, victim, 0] = hx[later]
+            body.pending[rows, victim, 1] = vy[later]
+            body.pending[rows, victim, 2] = hz[later]
+            body.pending_ticks[rows, victim] = delay[later] + 1
+            body.pending_any = True
+        return
+    # Projectile and mob hits come after the players' move of the tick, so they land on the next tick at the earliest.
+    # The drawn timing leaves them there (no further delay), "tracked" adds the melee draw's 0, 1 or 2 ticks (the
+    # velocity packet's trip to the client and back, as for a melee hit), and "fixed" applies each client's own delay.
+    if body.cfg.tracked:
+        late = np.searchsorted(body._landing_cut, body.timing_rng.random(len(idx)), side="right")
+        now = late == 0
+        sim.vel[idx[now], victim, 0] = hx[now]
+        sim.vel[idx[now], victim, 1] = vy[now]
+        sim.vel[idx[now], victim, 2] = hz[now]
+        later = ~now
+        if later.any():
+            rows = idx[later]
+            body.pending[rows, victim, 0] = hx[later]
+            body.pending[rows, victim, 1] = vy[later]
+            body.pending[rows, victim, 2] = hz[later]
+            body.pending_ticks[rows, victim] = late[later] + 1
+            body.pending_any = True
+        return
+    delay = 0 if body.cfg.drawn else body.cfg.delays[victim]
     if delay > 0:
         body.pending[idx, victim, 0] = hx
         body.pending[idx, victim, 1] = vy
@@ -384,7 +545,12 @@ def _deliver_pending(body: Bodies, vel: np.ndarray) -> None:
     body.pending_any = bool((body.pending_ticks > 0).any())
 
 
-def _cut_tiny(vel: np.ndarray, vanilla: bool) -> None:
+def _cut_tiny(vel: np.ndarray, vanilla) -> None:
+    if isinstance(vanilla, np.ndarray):
+        # Each seat's column is a view, so its own rule cuts it in place.
+        _cut_tiny(vel[:, 0], bool(vanilla[0]))
+        _cut_tiny(vel[:, 1], bool(vanilla[1]))
+        return
     vx = vel[..., 0]
     vy = vel[..., 1]
     vz = vel[..., 2]
@@ -405,12 +571,24 @@ def _sprint_state(sim, a: np.ndarray, forward: np.ndarray, using: np.ndarray, se
     """Update both sprint states and return which bodies run this tick."""
     body = sim.body
     key = (a[..., A.SPRINT] == 1) & (forward > 0.0) & ~body.wall_block & ~body.sneak
-    key &= sim.sprint_held | ~using if body.cfg.vanilla else ~using
-    if sim.cfg.hunger and body.cfg.vanilla:
-        key &= sim.combat.food > SPRINT_MIN_FOOD
-    if sense is not None and sense.any_fluid:
-        under = (body.eye_was_wet if body.cfg.vanilla else sense.eye_water) & sense.water
-        key &= ~(sense.water & ~under)
+    # Item use blocks a new sprint and lets a running one go on, on both clients: the vanilla client's
+    # canStartSprinting and shouldStopRunSprinting, and the live bot's bridge (uhc fighter.js act) copies that rule.
+    # Measured (Paper 1.21.11, mineflayer with the bridge's item use slowdown): sprinting into an apple
+    # or a bow draw keeps 0.056 blocks a tick, a sprint at a fifth of the input.
+    key &= sim.sprint_held | ~using
+    if body.mixed:
+        vanilla = body.vanilla
+        if sim.cfg.hunger:
+            key &= ~vanilla | (sim.combat.food > SPRINT_MIN_FOOD)
+        if sense is not None and sense.any_fluid:
+            under = np.where(vanilla, body.eye_was_wet, sense.eye_water) & sense.water
+            key &= ~(sense.water & ~under)
+    else:
+        if sim.cfg.hunger and body.cfg.vanilla:
+            key &= sim.combat.food > SPRINT_MIN_FOOD
+        if sense is not None and sense.any_fluid:
+            under = (body.eye_was_wet if body.cfg.vanilla else sense.eye_water) & sense.water
+            key &= ~(sense.water & ~under)
     start = key & ~sim.sprint_held
     sim.sprinting = (sim.sprinting | start) & key
     sim.sprint_held = key
@@ -593,7 +771,7 @@ def _edge_guard(sim, delta: np.ndarray, grounded: np.ndarray, heights: np.ndarra
             if not moving.any():
                 break
             probe = sim.pos + trial
-            landed, _, _ = world.collide_many(probe, down, width, heights)
+            landed, _, _ = world.collide_many(probe, down, width, heights, models=sim.body.model_codes)
             unsupported = moving & (landed[..., 1] - probe[..., 1] <= -STEP_HEIGHT + 1e-9)
             if not unsupported.any():
                 break
@@ -609,11 +787,11 @@ def _hop(sim, wet: np.ndarray, moved_y: np.ndarray, heights: np.ndarray) -> None
     width = sim.body.width
     offset = np.where(wet[..., None], sim.vel, 0.0)
     offset[..., 1] = np.where(wet, sim.vel[..., 1] + HOP_CLEARANCE - moved_y, 0.0)
-    _, contact, _ = world.collide_many(sim.pos, offset, width, heights)
+    _, contact, _ = world.collide_many(sim.pos, offset, width, heights, models=sim.body.model_codes)
     clear = wet & (contact == 0)
     if not clear.any():
         return
-    info = world.fluid_box_many(sim.pos + offset, width, heights, sim.body.eyes())
+    info = world.fluid_box_many(sim.pos + offset, width, heights, sim.body.eyes(), models=sim.body.model_codes)
     clear &= ~(info["in_water"] | info["in_lava"])
     sim.vel[clear, 1] = HOP_VELOCITY
 
@@ -636,7 +814,9 @@ def _move_world(
         vel[sense.web] = 0.0
     if body.sneak.any():
         _edge_guard(sim, delta, grounded, heights)
-    out, contact, ground = sim.world.collide_many(pos, delta, body.width, heights, grounded, STEP_HEIGHT)
+    out, contact, ground = sim.world.collide_many(
+        pos, delta, body.width, heights, grounded, STEP_HEIGHT, models=body.model_codes
+    )
     moved = out - pos
     pos[...] = out
     sim.on_ground = ground
@@ -670,7 +850,7 @@ def _settle(
         vel[..., 0] *= drag
         vel[..., 2] *= drag
         return
-    vanilla = sim.body.cfg.vanilla
+    vanilla = sim.body.vanilla
     swimming = run & sense.water & vanilla
     water_h = np.where(swimming, WATER_SPRINT_DRAG, WATER_DRAG)
     shallow = sense.depth <= FLUID_JUMP_DEPTH
@@ -690,7 +870,15 @@ def _settle(
 
 
 def _push_apart(sim) -> None:
-    """Push overlapping bodies apart by the larger of their axis offsets."""
+    """Push overlapping bodies apart by the larger of their axis offsets.
+
+    Each client pushes only its own player (LivingEntity.pushEntities runs on the local player), and mineflayer
+    never does: measured on Paper 1.21.11, a mineflayer bot walked straight through a still mineflayer
+    bot and neither moved aside. So only vanilla seats are pushed.
+    """
+    seat0, seat1 = (bool(v) for v in sim.body.cfg.vanilla_seats)
+    if not (seat0 or seat1):
+        return
     delta = sim.pos[:, 1] - sim.pos[:, 0]
     abs_x = np.abs(delta[:, 0])
     abs_z = np.abs(delta[:, 2])
@@ -708,10 +896,12 @@ def _push_apart(sim) -> None:
     scale = np.minimum(1.0, 1.0 / root) / root * PUSH_STRENGTH
     push_x = delta[close, 0] * scale
     push_z = delta[close, 2] * scale
-    sim.vel[close, 0, 0] -= push_x
-    sim.vel[close, 0, 2] -= push_z
-    sim.vel[close, 1, 0] += push_x
-    sim.vel[close, 1, 2] += push_z
+    if seat0:
+        sim.vel[close, 0, 0] -= push_x
+        sim.vel[close, 0, 2] -= push_z
+    if seat1:
+        sim.vel[close, 1, 0] += push_x
+        sim.vel[close, 1, 2] += push_z
 
 
 def move_bodies(sim, a: np.ndarray, using: np.ndarray) -> None:
@@ -722,8 +912,8 @@ def move_bodies(sim, a: np.ndarray, using: np.ndarray) -> None:
     sense = None
     if sim.world is not None:
         sense = Sense(sim)
-        sense.push(sim.vel, body.cfg.vanilla)
-    _cut_tiny(sim.vel, body.cfg.vanilla)
+        sense.push(sim.vel, body.vanilla)
+    _cut_tiny(sim.vel, body.vanilla)
     grounded = sim.on_ground.copy()
 
     forward_index = a[..., A.FORWARD]
@@ -744,7 +934,10 @@ def move_bodies(sim, a: np.ndarray, using: np.ndarray) -> None:
     if sense is not None and sense.any_fluid:
         accel = np.where(sense.fluid, FLUID_ACCEL, accel)
 
-    slow = body.sneak_slow if body.cfg.vanilla else body.sneak
+    if body.mixed:
+        slow = np.where(body.vanilla, body.sneak_slow, body.sneak)
+    else:
+        slow = body.sneak_slow if body.cfg.vanilla else body.sneak
     mode = using.astype(np.intp) + 2 * slow.astype(np.intp)
     body.sneak_slow = body.sneak.copy()
     move_f = MOVE_FORWARD[forward_index, strafe_index, mode]
@@ -761,6 +954,10 @@ def move_bodies(sim, a: np.ndarray, using: np.ndarray) -> None:
     if sense is not None and sense.any_fluid and body.cfg.vanilla:
         _swim_pull(sim, a[..., A.JUMP] == 1, sense, was_running)
         body.eye_was_wet = sense.eye_water.copy()
+    elif sense is not None and sense.any_fluid and body.mixed:
+        # Only the vanilla seats swim, so a mineflayer seat never starts and its eye memory stays dry.
+        _swim_pull(sim, a[..., A.JUMP] == 1, sense, was_running & body.vanilla)
+        body.eye_was_wet = sense.eye_water & body.vanilla
     elif body.eye_was_wet.any() or body.swimming.any():
         body.eye_was_wet = np.zeros_like(body.eye_was_wet)
         body.swimming = np.zeros_like(body.swimming)

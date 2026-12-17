@@ -35,19 +35,19 @@ from . import items as I
 from .experts import ENEMY_DISTANCE, RANGE_SCALE, TAKEOVER_RANGE
 from .uhc import ITEM_HEAD
 
-# Opt in (UHC_SCRIPTS_WIN=1). The scripts are meant to beat the slots ("a bite at 4 health beats
+# opt in (UHC_SCRIPTS_WIN=1). The scripts are meant to beat the slots ("a bite at 4 health beats
 # whatever a fight expert wanted"), but a script's head choice was checked against the mask after the slot
 # had narrowed it. The melee slot owns the use key, so in melee range the eat script picked the apple and the
 # slot's use choice stayed: the fighter held an apple it could neither eat nor swing. Against the synth copy
 # it ate 0.01 apples a round while at 12 health or less for 59 decisions a round. With this on, a script's
 # choice is checked against what is legal before the slots, so the script really wins the heads it holds.
 SCRIPTS_WIN = os.environ.get("UHC_SCRIPTS_WIN", "0") == "1"
-# Opt in (UHC_ITEMS_SCRIPTED_ONLY=1, needs SCRIPTS_WIN): only the scripts (eat, buckets, cover) and the
+# opt in (UHC_ITEMS_SCRIPTED_ONLY=1, needs SCRIPTS_WIN): only the scripts (eat, buckets, cover) and the
 # expert slots use items, the network does not. In lost rounds against the synth copy it pressed cobwebs 8.2 times
 # a round against 4.7 in won ones, plus blocks, rods and buckets, and a press zeroes the swing that decision.
 ITEMS_SCRIPTED_ONLY = os.environ.get("UHC_ITEMS_SCRIPTED_ONLY", "0") == "1"
 from .uhc_obs import INVENTORY_DIM, KIT_ITEMS, UHC_INTERFACE, UhcInterface, layout
-from .uhc_scripts import SCRIPTS, Script, claims
+from .uhc_scripts import SCRIPTS, Script, claims, reserve_water
 
 # Where a melee expert takes over. Slightly beyond reach, so it owns the closing step as well as
 # the swing, which is where the measured failure is: 64.9 percent of swings are thrown out of
@@ -161,7 +161,7 @@ ENEMY_IN_SIGHT = 38
 # Their shield, fully raised, and whether it is pointed at us. The simulator only blocks a hit that arrives
 # in front, `blocked = lands & (sim.shield_active & front)` at combat.py:426, and only an axe breaks one,
 # `breaks = blocked & (sim.weapon == C.AXE)` at combat.py:427. So a sword swing into a facing raised shield
-# is a swing thrown away and nothing else, which is the point and a real gap in this controller: it swung
+# is a swing thrown away and nothing else, which is his point and a real gap in this controller: it swung
 # whenever the ray was on the body with no check on their shield at all. Against SynthSarcasm, who uses his,
 # that measured as 3.32 damage dealt a round holding the sword against 19.28 holding the axe.
 THEIR_SHIELD_FULL = 53
@@ -169,6 +169,12 @@ THEIR_AXE = 48  # obs.py: their weapon is the axe
 GUARD_NOT_VS_AXE = os.environ.get("UHC_GUARD_NOT_VS_AXE", "0") == "1"
 THEIR_SHIELD_COOLDOWN = 54  # obs.py: their shield's disabled timer over SHIELD_DISABLE_TICKS
 MELEE_SWORD_RULE = os.environ.get("UHC_MELEE_SWORD", "0") == "1"
+# Sword first (opt in FIX_SWORD=1): Dominance's own weapon rule. The sword by default, the axe only
+# while their shield is up and facing us, and an axe swing into that shield goes in at any charge (the break needs no
+# charge, combat.py `breaks`). On the live kit the sword (Sharpness 3, 12.5 ticks) out damages the axe (no Sharpness,
+# 20 ticks) and live the bot held the axe 64 per cent of the time against a player whose shield was up 5 per cent.
+FIX_SWORD = os.environ.get("FIX_SWORD", "0") == "1"
+OWN_AXE = 12
 THEIR_FACING = 55
 BODY_SCALE = 4.0
 PITCH_SCALE = 90.0
@@ -311,6 +317,57 @@ THEIR_HURT = 46
 HURT_FRESH = (C.HURT_TICKS - C.TICKS_PER_DECISION) / C.HURT_TICKS
 
 
+# Lead for a late view (view_delay.py, opt in with UHC_SLOT_LEAD=<ticks>, 0 is off and every older run is
+# unchanged). When the other player is seen k ticks late, this slot aims at and swings on where they were. A person
+# leads a moving target instead: the slot moves the seen body forward along its seen motion (inputs 39 to 41, the
+# last tick of movement in our own facing) by this many ticks, then aims at that point, and swings when the look
+# ray meets the moved body inside reach (a box test in our own facing, the same 0.6 by 1.8 body).
+SLOT_LEAD = float(os.environ.get("UHC_SLOT_LEAD", "0") or 0)
+OWN_PITCH_SIN = 7
+SEEN_MOVE_FORWARD = 39
+SEEN_MOVE_RIGHT = 40
+SEEN_MOVE_UP = 41
+FLAT_DISTANCE = 31
+FLAT_SCALE = 8.0
+CHEST_CLEAR = 37
+LEAD_MAX_RISE = 1.0
+
+
+def _lead_target(obs: np.ndarray, yaw_error, pitch_error, body, lead: float):
+    """The aim errors, body distance and crosshair test for the seen body moved `lead` ticks along its motion."""
+    flat = obs[:, FLAT_DISTANCE] * FLAT_SCALE
+    yaw = np.radians(yaw_error)
+    forward = flat * np.cos(yaw)
+    right = -flat * np.sin(yaw)
+    my_pitch = np.degrees(np.arcsin(np.clip(obs[:, OWN_PITCH_SIN], -1.0, 1.0)))
+    want_pitch = my_pitch - pitch_error
+    up = -flat * np.tan(np.radians(np.clip(want_pitch, -89.0, 89.0)))
+    forward2 = forward + obs[:, SEEN_MOVE_FORWARD] / 3.0 * lead
+    right2 = right + obs[:, SEEN_MOVE_RIGHT] / 3.0 * lead
+    up2 = up + np.clip(obs[:, SEEN_MOVE_UP] / 3.0 * lead, -LEAD_MAX_RISE, LEAD_MAX_RISE)
+    flat2 = np.hypot(forward2, right2)
+    # The same definitions as obs.py: yaw error = held yaw minus wanted yaw, pitch error = held minus wanted, with
+    # wanted pitch = -atan2(rise, flat). Fed the unmoved point these give back the inputs' own errors.
+    yaw_error2 = np.degrees(np.arctan2(-right2, forward2))
+    pitch_error2 = my_pitch + np.degrees(np.arctan2(up2, np.maximum(flat2, 1e-6)))
+    body2 = np.maximum(body + (flat2 - flat), 0.0)
+    # The look ray in our own facing: along forward, dropping tan(pitch) per block. The body's centre sits at
+    # (forward2, right2), its feet CHEST_HEIGHT below the chest point and its top PLAYER_HEIGHT above the feet.
+    half = C.PLAYER_WIDTH / 2.0
+    slope = -np.tan(np.radians(np.clip(my_pitch, -89.0, 89.0)))
+    across = np.abs(right2) <= half * 1.2
+    near = np.maximum(forward2 - half, 0.0)
+    far = forward2 + half
+    feet = up2 - 1.2
+    top = feet + C.PLAYER_HEIGHT
+    low = np.minimum(slope * near, slope * far)
+    high = np.maximum(slope * near, slope * far)
+    meets = across & (far > 0.0) & (high >= feet) & (low <= top)
+    entry = near / np.maximum(np.cos(np.radians(my_pitch)), 1e-6)
+    hit = meets & (entry <= C.ATTACK_REACH) & (obs[:, CHEST_CLEAR] > 0.5)
+    return yaw_error2, pitch_error2, body2, hit
+
+
 def scripted_melee(
     obs: np.ndarray,
     mask: np.ndarray,
@@ -347,6 +404,9 @@ def scripted_melee(
     yaw_error = np.degrees(np.arctan2(obs[:, AIM_SIN], obs[:, AIM_COS]))
     pitch_error = obs[:, PITCH_ERROR] * PITCH_SCALE
     body = obs[:, BODY_DISTANCE] * BODY_SCALE
+    predicted_hit = None
+    if SLOT_LEAD > 0.0:
+        yaw_error, pitch_error, body, predicted_hit = _lead_target(obs, yaw_error, pitch_error, body, SLOT_LEAD)
 
     # The turn tables are read in simulator angles, not in the client facing deltas. `A.SIM_YAW_STEP`
     # is minus `A.YAW_DELTAS`, because the published table is what a client adds to its own yaw and the
@@ -370,13 +430,17 @@ def scripted_melee(
 
     # Swing only when the ray already meets the body and the charge is full. A swing thrown off the
     # body is a wasted cooldown, and an uncharged one does a fraction of the damage and resets it.
-    landing = (obs[:, CROSSHAIR_IN_REACH] > 0.5) & (obs[:, OWN_READY] > 0.5)
+    on_body = obs[:, CROSSHAIR_IN_REACH] > 0.5 if predicted_hit is None else predicted_hit
+    landing = on_body & (obs[:, OWN_READY] > 0.5)
     # Never throw a sword into a raised shield that is facing us. An axe swing there is worth making,
     # because it is the only thing that breaks a shield and the break opens a 100 tick window. A sword
     # swing there is blocked, deals nothing, and spends the cooldown.
     guarded = (obs[:, THEIR_SHIELD_FULL] > 0.5) & (obs[:, THEIR_FACING] > 0.0)
     holding_axe = mask[:, _head_start(A.WEAPON) + int(A.WEAPON_ACTION[C.AXE])]
     landing = landing & ~(guarded & ~holding_axe)
+    if FIX_SWORD:
+        # The axe in hand and their shield up in front: swing now, the break needs no charge.
+        landing = landing | (on_body & guarded & (obs[:, OWN_AXE] > 0.5))
     out[:, A.ATTACK] = np.where(landing, A.ATTACK_CLICK, 0)
 
     # The shield goes up between hits and comes down to swing, which is how the game is played and is
@@ -398,7 +462,7 @@ def scripted_melee(
     elif shield == "guard":
         rebuilding = (body <= C.ATTACK_REACH + GUARD_MARGIN) & ~landing
         if GUARD_NOT_VS_AXE:
-            # Opt in (UHC_GUARD_NOT_VS_AXE=1): no shield against an axe in their hand. Against the apple
+            # opt in (UHC_GUARD_NOT_VS_AXE=1): no shield against an axe in their hand. Against the apple
             # shielder (an axe for a raised shield) our shield was broken 251 decisions a round, 18.6 damage taken
             # in those windows, so raising it only handed them the window
             rebuilding = rebuilding & ~(obs[:, THEIR_AXE] > 0.5)
@@ -468,6 +532,10 @@ def scripted_melee(
         sword = int(A.WEAPON_ACTION[C.SWORD])
         broken = obs[:, THEIR_SHIELD_COOLDOWN] > 0
         out[:, A.WEAPON] = np.where(broken & mask[:, weapon_start + sword], sword, out[:, A.WEAPON])
+    if FIX_SWORD:
+        sword = int(A.WEAPON_ACTION[C.SWORD])
+        shield_up = (obs[:, THEIR_SHIELD_FULL] > 0.5) & (obs[:, THEIR_FACING] > 0.0)
+        out[:, A.WEAPON] = np.where(~shield_up & mask[:, weapon_start + sword], sword, out[:, A.WEAPON])
     return out
 
 
@@ -690,15 +758,27 @@ class UhcExpertSet:
             # would narrow that head to 0 with probability one. That is how the plain melee controller
             # silently became a no jump controller when the jump was added to the slot for a variant.
             for head in getattr(act, "heads", slot.heads):
-                start = _head_start(head)
-                width = _head_width(head)
-                for row, pick in zip(rows, chosen[:, head]):
-                    choice = int(pick)
-                    if not mask[row, start + choice]:
-                        continue
-                    mask[row, start : start + width] = False
-                    mask[row, start + choice] = True
+                # All rows of the head at once, where it was one Python pass per row. The rows are
+                # distinct and each touches only its own row, so the order never mattered.
+                _narrow(mask, rows, _head_start(head), _head_width(head), np.asarray(chosen[:, head], dtype=np.int64))
         return mask
+
+
+def _narrow(mask: np.ndarray, rows: np.ndarray, start: int, width: int, choice: np.ndarray, legal=None) -> None:
+    """On each row whose choice `legal` (the mask itself when None) allows, leave only that choice of the head.
+
+    The same as, per row, `if legal[row, start + choice]: mask[row, start:start + width] = False` and then
+    `mask[row, start + choice] = True`, for distinct rows, with every check read before any write, as the loop read
+    each row's check before writing that row (and no row writes another's)."""
+    if len(rows) == 0:
+        return
+    legal = mask if legal is None else legal
+    ok = legal[rows, start + choice].astype(bool)
+    if not ok.any():
+        return
+    rows, choice = rows[ok], choice[ok]
+    mask[rows, start : start + width] = False
+    mask[rows, start + choice] = True
 
 
 def _head_start(head: int) -> int:
@@ -723,18 +803,24 @@ class UhcLayeredInterface(UhcInterface):
     """
 
     def __init__(self, experts: UhcExpertSet | None = None,
-                 scripts: tuple[Script, ...] = SCRIPTS, max_ticks: int = 2400):
-        super().__init__()
+                 scripts: tuple[Script, ...] = SCRIPTS, max_ticks: int = 2400, history: int = 0):
+        super().__init__(history=history)
         self.experts = experts if experts is not None else UhcExpertSet(max_ticks=max_ticks)
         self.scripts = scripts
         self.max_ticks = max_ticks
 
-    def masks(self, sim, seat: int, allowed_weapons=None, rows=None) -> np.ndarray:
+    # The env may hand `masks` the observation it just built for this state (env.ArenaVecEnv._remembered_obs).
+    reuses_obs = True
+
+    def masks(self, sim, seat: int, allowed_weapons=None, rows=None, obs=None) -> np.ndarray:
+        """The masks of one seat. `obs`, when given, is this seat's clipped observation of every arena in the
+        current state, which the env already built, so the expert slots read it instead of building it again."""
         mask = super().masks(sim, seat, allowed_weapons, rows)
         # Before the slots narrow anything, kept so a script can win a head a slot already took (SCRIPTS_WIN)
         legal = mask.copy() if SCRIPTS_WIN else mask
         if self.experts.loaded:
-            obs = np.clip(self.observe(sim, seat, self.max_ticks, rows), -5.0, 5.0)
+            if obs is None or rows is not None:
+                obs = np.clip(self.observe(sim, seat, self.max_ticks, rows), -5.0, 5.0)
             mask = self.experts.constrain(obs, mask)
         item_start = _head_start(ITEM_HEAD)
         item_width = _head_width(ITEM_HEAD)
@@ -744,28 +830,31 @@ class UhcLayeredInterface(UhcInterface):
             mask[free, item_start + 1 : item_start + item_width] = False
         if not self.scripts:
             return mask
+        picked = np.arange(sim.n) if rows is None else np.asarray(rows)
+        keep = reserve_water(sim, seat)  # UHC_WATER_RESERVE: the last water bucket waits for lava
+        if keep.any():
+            spare = keep[picked] & (mask[:, item_start : item_start + item_width].sum(axis=1) > 1)
+            mask[spare, item_start + I.WATER_BUCKET] = False
         held, codes, heads = claims(sim, seat, self.scripts)
         if not held.any():
             return mask
-        picked = np.arange(sim.n) if rows is None else np.asarray(rows)
-        for row, arena in enumerate(picked):
-            if not held[arena]:
-                continue
-            code = int(codes[arena])
-            if not legal[row, item_start + code]:
-                continue
-            mask[row, item_start : item_start + item_width] = False
-            mask[row, item_start + code] = True
-            for head, choices in heads.items():
-                choice = int(choices[arena])
-                if choice < 0:
-                    continue
-                start = _head_start(head)
-                width = _head_width(head)
-                if not legal[row, start + choice]:
-                    continue
-                mask[row, start : start + width] = False
-                mask[row, start + choice] = True
+        # Every held row at once, head by head, where it was one Python pass per row. Rows are distinct,
+        # a row only reads and writes its own entries, and the heads use separate columns, so the result is the
+        # loop's. A row whose item press is not legal is skipped whole, as the loop's `continue` did.
+        at = np.flatnonzero(held[picked])
+        code = np.asarray(codes[picked[at]], dtype=np.int64)
+        item = code >= 0  # code -1 (uhc_scripts FACE) holds the look only and leaves the item head alone
+        item_ok = np.ones(len(at), dtype=bool)
+        item_ok[item] = legal[at[item], item_start + code[item]]
+        at, code, item = at[item_ok], code[item_ok], item[item_ok]
+        if item.any():
+            take = at[item]
+            mask[take, item_start : item_start + item_width] = False
+            mask[take, item_start + code[item]] = True
+        for head, choices in heads.items():
+            choice = np.asarray(choices[picked[at]], dtype=np.int64)
+            chosen = choice >= 0
+            _narrow(mask, at[chosen], _head_start(head), _head_width(head), choice[chosen], legal)
         return mask
 
 

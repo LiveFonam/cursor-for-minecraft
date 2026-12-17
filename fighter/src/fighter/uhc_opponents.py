@@ -37,6 +37,7 @@ and `sim.uhc_hands`, so only a UHC process should register them.
 
 from __future__ import annotations
 
+import os
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -216,9 +217,25 @@ def _hands(sim):
     return hands
 
 
+def _shared(sim, key, build: Callable) -> np.ndarray:
+    """`build()`, worked out once per decision of the pool and shared by every rung (`opponents.decision_cache`)."""
+    cache = O.decision_cache(sim)
+    if cache is None:
+        return build()
+    value = cache.get(key)
+    if value is None:
+        value = cache[key] = build()
+    return value
+
+
+def _eyes(sim) -> np.ndarray:
+    """`sim.eyes()`, shared within a decision. Callers index it, which copies."""
+    return _shared(sim, "eyes", sim.eyes)
+
+
 def _legal(sim, seat: int, picked: np.ndarray) -> np.ndarray:
     """Return which item choices this seat can make now, from the environment's own rule."""
-    return _hands(sim).legal_items(seat)[picked]
+    return _shared(sim, ("legal_items", seat), lambda: _hands(sim).legal_items(seat))[picked]
 
 
 def _fresh(sim, seat: int, picked: np.ndarray, code: int) -> np.ndarray:
@@ -246,7 +263,7 @@ def _aim_point(
     floor cell it is aiming at, so the view chases a target that never stops and
     the whole attempt runs out without a press.
     """
-    eye = sim.eyes()[picked, seat]
+    eye = _eyes(sim)[picked, seat]
     yaw, pitch = view_angles(point - eye)
     yaw_error = wrap_degrees(yaw - sim.yaw[picked, seat])
     pitch_error = pitch - sim.pitch[picked, seat]
@@ -325,9 +342,18 @@ def _charge(sim, seat: int, picked: np.ndarray) -> np.ndarray:
 
 def _enemy(sim, seat: int, picked: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """Return the known enemy position and the flat distance to it, as the hard scripts read them."""
-    known = sim.perception.known_position(seat, picked)
-    gap = known - sim.pos[picked, seat]
-    return known, np.hypot(gap[:, 0], gap[:, 2])
+    cache = O.decision_cache(sim)
+    if cache is None:
+        known = sim.perception.known_position(seat, picked)
+        gap = known - sim.pos[picked, seat]
+        return known, np.hypot(gap[:, 0], gap[:, 2])
+    key = ("enemy", seat)
+    if key not in cache:
+        known = np.array(sim.perception.known_position(seat, slice(None)), copy=True)
+        gap = known - sim.pos[:, seat]
+        cache[key] = (known, np.hypot(gap[:, 0], gap[:, 2]))
+    known, distance = cache[key]
+    return known[picked], distance[picked]
 
 
 def _floor_cell(sim, seat: int, picked: np.ndarray, known: np.ndarray, lead: float) -> np.ndarray:
@@ -387,7 +413,7 @@ def _finish(sim, seat: int, picked: np.ndarray, a: np.ndarray, codes: np.ndarray
     """
     rows = np.arange(len(picked))
     chosen = A.WEAPON_CHOICES[a[:, A.WEAPON]]
-    weapons = _hands(sim).legal_weapons(seat)[picked]
+    weapons = _shared(sim, ("legal_weapons", seat), lambda: _hands(sim).legal_weapons(seat))[picked]
     bad = (chosen >= 0) & ~weapons[rows, np.maximum(chosen, 0)]
     a[bad, A.WEAPON] = A.WEAPON_ACTION[C.SWORD]
     a[codes != I.NO_ITEM, A.USE] = 0
@@ -426,7 +452,12 @@ KIT_STYLE = PvpStyle(
 def apple_shielder(sim, seat, rng, facts=None, rows=None):
     """Shield and axe melee that eats a golden apple below 12 health and backs off while it chews."""
     picked = _rows_of(sim, rows)
-    a = O._pvp_fight(sim, seat, rng, APPLE_STYLE, facts, rows)
+    return _apple_shielder_after(sim, seat, picked, O._pvp_fight(sim, seat, rng, APPLE_STYLE, facts, rows))
+
+
+def _apple_shielder_after(sim, seat, picked, a):
+    """What `apple_shielder` does after its `_pvp_fight`, on the arenas `picked`. It makes no random draws, so the pool
+    can run the fight part of many opponents as one `opponents.PvpBatch` and this part after it."""
     legal = _legal(sim, seat, picked)
     _known, distance = _enemy(sim, seat, picked)
     codes = np.zeros(len(picked), dtype=np.int64)
@@ -439,7 +470,12 @@ def apple_shielder(sim, seat, rng, facts=None, rows=None):
 def bucket_user(sim, seat, rng, facts=None, rows=None):
     """Melee that clutches a fall with water, douses its own fire and pours lava on the near ground."""
     picked = _rows_of(sim, rows)
-    a = O._pvp_fight(sim, seat, rng, BUCKET_STYLE, facts, rows)
+    return _bucket_user_after(sim, seat, picked, O._pvp_fight(sim, seat, rng, BUCKET_STYLE, facts, rows))
+
+
+def _bucket_user_after(sim, seat, picked, a):
+    """What `bucket_user` does after its `_pvp_fight`, on the arenas `picked`. It makes no random draws, so the pool
+    can run the fight part of many opponents as one `opponents.PvpBatch` and this part after it."""
     legal = _legal(sim, seat, picked)
     known, distance = _enemy(sim, seat, picked)
     combat = sim.combat
@@ -489,7 +525,12 @@ def bucket_user(sim, seat, rng, facts=None, rows=None):
 def web_trapper(sim, seat, rng, facts=None, rows=None):
     """Melee that drops a cobweb on the floor the fighter is closing through, then swings at it."""
     picked = _rows_of(sim, rows)
-    a = O._pvp_fight(sim, seat, rng, WEB_STYLE, facts, rows)
+    return _web_trapper_after(sim, seat, picked, O._pvp_fight(sim, seat, rng, WEB_STYLE, facts, rows))
+
+
+def _web_trapper_after(sim, seat, picked, a):
+    """What `web_trapper` does after its `_pvp_fight`, on the arenas `picked`. It makes no random draws, so the pool
+    can run the fight part of many opponents as one `opponents.PvpBatch` and this part after it."""
     legal = _legal(sim, seat, picked)
     known, distance = _enemy(sim, seat, picked)
     combat = sim.combat
@@ -523,7 +564,12 @@ def web_trapper(sim, seat, rng, facts=None, rows=None):
 def pearl_runner(sim, seat, rng, facts=None, rows=None):
     """Shield melee that throws an ender pearl away from a fighter on top of it, then runs."""
     picked = _rows_of(sim, rows)
-    a = O._pvp_fight(sim, seat, rng, PEARL_STYLE, facts, rows)
+    return _pearl_runner_after(sim, seat, picked, O._pvp_fight(sim, seat, rng, PEARL_STYLE, facts, rows))
+
+
+def _pearl_runner_after(sim, seat, picked, a):
+    """What `pearl_runner` does after its `_pvp_fight`, on the arenas `picked`. It makes no random draws, so the pool
+    can run the fight part of many opponents as one `opponents.PvpBatch` and this part after it."""
     legal = _legal(sim, seat, picked)
     known, distance = _enemy(sim, seat, picked)
     items = sim.items
@@ -556,7 +602,7 @@ def pearl_runner(sim, seat, rng, facts=None, rows=None):
     point = here.copy()
     point[:, 0] += step[:, 0] * PEARL_TRAVEL
     point[:, 2] += step[:, 1] * PEARL_TRAVEL
-    yaw, _pitch = view_angles(point - sim.eyes()[picked, seat])
+    yaw, _pitch = view_angles(point - _eyes(sim)[picked, seat])
     yaw_error = wrap_degrees(yaw - sim.yaw[picked, seat])
     pitch_error = _pearl_pitch(np.full(len(picked), PEARL_TRAVEL)) - sim.pitch[picked, seat]
     turning = np.flatnonzero(throw)
@@ -583,7 +629,12 @@ def pearl_runner(sim, seat, rng, facts=None, rows=None):
 def rod_puller(sim, seat, rng, facts=None, rows=None):
     """Melee that casts a fishing rod at range, reels the fighter in and drops the rod to swing."""
     picked = _rows_of(sim, rows)
-    a = O._pvp_fight(sim, seat, rng, ROD_STYLE, facts, rows)
+    return _rod_puller_after(sim, seat, picked, O._pvp_fight(sim, seat, rng, ROD_STYLE, facts, rows))
+
+
+def _rod_puller_after(sim, seat, picked, a):
+    """What `rod_puller` does after its `_pvp_fight`, on the arenas `picked`. It makes no random draws, so the pool
+    can run the fight part of many opponents as one `opponents.PvpBatch` and this part after it."""
     legal = _legal(sim, seat, picked)
     known, distance = _enemy(sim, seat, picked)
     items = sim.items
@@ -592,10 +643,16 @@ def rod_puller(sim, seat, rng, facts=None, rows=None):
     cast = legal[:, I.ROD] & ~out & (distance > ROD_NEAR) & (distance < ROD_FAR)
     codes = np.zeros(len(picked), dtype=np.int64)
     chest = known + np.array([0.0, C.PLAYER_HEIGHT / 2.0, 0.0])
-    eye = sim.eyes()[picked, seat]
+    eye = _eyes(sim)[picked, seat]
     yaw, _pitch = view_angles(chest - eye)
     yaw_error = wrap_degrees(yaw - sim.yaw[picked, seat])
-    pitch_error = _rod_pitch(distance) - sim.pitch[picked, seat]
+    # The throw pitch is only read where a cast is wanted (the turn and `ready` both need `cast`), so it is worked
+    # out for those rows only. Every other row used to fill `_PITCH_CACHE` with a bin no cast reads, each a
+    # whole `throw_pitch` flight search of about 6 ms: 6.4 ms a decision at 768 arenas until the cache warmed.
+    rod_pitch = np.zeros(len(picked))
+    if cast.any():
+        rod_pitch[cast] = _rod_pitch(distance[cast])
+    pitch_error = rod_pitch - sim.pitch[picked, seat]
     turning = np.flatnonzero(cast)
     if len(turning):
         _turn(a, turning, yaw_error[turning], pitch_error[turning])
@@ -610,7 +667,12 @@ def rod_puller(sim, seat, rng, facts=None, rows=None):
 def kit_fighter(sim, seat, rng, facts=None, rows=None):
     """The whole kit on 1 policy: shield, axe, early apple, a web up close and a pearl when losing."""
     picked = _rows_of(sim, rows)
-    a = O._pvp_fight(sim, seat, rng, KIT_STYLE, facts, rows)
+    return _kit_fighter_after(sim, seat, picked, O._pvp_fight(sim, seat, rng, KIT_STYLE, facts, rows))
+
+
+def _kit_fighter_after(sim, seat, picked, a):
+    """What `kit_fighter` does after its `_pvp_fight`, on the arenas `picked`. It makes no random draws, so the pool
+    can run the fight part of many opponents as one `opponents.PvpBatch` and this part after it."""
     legal = _legal(sim, seat, picked)
     known, distance = _enemy(sim, seat, picked)
     combat = sim.combat
@@ -664,7 +726,7 @@ def kit_fighter(sim, seat, rng, facts=None, rows=None):
     point = here.copy()
     point[:, 0] += gap[:, 0] / flat * PEARL_TRAVEL
     point[:, 2] += gap[:, 2] / flat * PEARL_TRAVEL
-    yaw, _pitch = view_angles(point - sim.eyes()[picked, seat])
+    yaw, _pitch = view_angles(point - _eyes(sim)[picked, seat])
     yaw_error = wrap_degrees(yaw - sim.yaw[picked, seat])
     pitch_error = _pearl_pitch(np.full(len(picked), PEARL_TRAVEL)) - sim.pitch[picked, seat]
     turning = np.flatnonzero(pearl)
@@ -691,6 +753,18 @@ def kit_fighter(sim, seat, rng, facts=None, rows=None):
         a[out, A.JUMP] = 1
         a[out, A.SPRINT] = 0
     return _finish(sim, seat, picked, a, codes, press)
+
+
+
+# The fight part of these rungs runs in the pool's `opponents.PvpBatch`, the item part after it.
+O.PVP_BATCH.update({
+    apple_shielder: (APPLE_STYLE, _apple_shielder_after),
+    bucket_user: (BUCKET_STYLE, _bucket_user_after),
+    web_trapper: (WEB_STYLE, _web_trapper_after),
+    pearl_runner: (PEARL_STYLE, _pearl_runner_after),
+    rod_puller: (ROD_STYLE, _rod_puller_after),
+    kit_fighter: (KIT_STYLE, _kit_fighter_after),
+})
 
 
 @dataclass(frozen=True)
@@ -827,9 +901,14 @@ UHC_SCRIPTED: dict[str, Callable] = {rung.name: rung.act for rung in LADDER}
 # fights sword and shield if the other player gets up to it.
 TOWER_ARCHER_UP = 4.0
 TOWER_ARCHER_MELEE = 3.2
+# tower_archer bobbed the same way far_tower_archer did. Checked against an idle fighter (4 arenas,
+# 300 decisions, flat, tier kit): unlatched it rose and fell between 3 and 4.25 blocks the whole time and shot 0
+# of its 10 arrows, so the tower_archer in the suite was a pillar that never finished. The latch is on by default
+# now. UHC_TOWER_ARCHER_BOB=1 brings back the old bobbing one, to repeat a measurement made before.
+TOWER_ARCHER_LATCH = os.environ.get("UHC_TOWER_ARCHER_BOB", "0") != "1"
 
 
-def tower_archer(sim, seat, rng, facts=None, rows=None):
+def tower_archer(sim, seat, rng, facts=None, rows=None, up=TOWER_ARCHER_UP, latch=TOWER_ARCHER_LATCH):
     """Pillar up, then shoot the other player from the top, and sword fight anyone who climbs up to it."""
     picked = _rows_of(sim, rows)
     a = O._pvp_fight(sim, seat, rng, APPLE_STYLE, facts, rows)
@@ -837,15 +916,24 @@ def tower_archer(sim, seat, rng, facts=None, rows=None):
     legal = _legal(sim, seat, picked)
     known, gap = _enemy(sim, seat, picked)
     me = sim.pos[picked, seat]
-    up = me[:, 1] - known[:, 1]
-    eye = sim.eyes()[picked, seat]
+    rise = me[:, 1] - known[:, 1]
+    eye = _eyes(sim)[picked, seat]
     chest = known.copy()
     chest[:, 1] += C.PLAYER_HEIGHT / 2.0
     reach = np.linalg.norm(chest - eye, axis=1) <= TOWER_ARCHER_MELEE
     codes = np.zeros(n, dtype=np.int64)
     press = np.zeros(n, dtype=bool)
 
-    building = (up < TOWER_ARCHER_UP) & legal[:, I.BLOCK] & ~reach
+    building = (rise < up) & legal[:, I.BLOCK] & ~reach
+    if latch:
+        # decided on the ground only. Unlatched, the jump that lifts the feet past `up` ends the build
+        # before the block goes in, so it lands back a block short, jumps again, and never finishes the last
+        # block (measured at up 6: it bobbed between 5 and 6.25 for the whole round).
+        state = sim.__dict__.setdefault("uhc_tower_latch", np.zeros((sim.n, 2), dtype=bool))
+        grounded_now = sim.on_ground[picked, seat]
+        want = (rise < up - 0.5) & legal[:, I.BLOCK] & ~reach
+        state[picked, seat] = np.where(grounded_now, want, state[picked, seat] & legal[:, I.BLOCK] & ~reach)
+        building = state[picked, seat].copy()
     pitch_down = 90.0 - sim.pitch[picked, seat]
     _yaw_idx, down_idx = A.turn_indices(np.zeros(n), pitch_down)
     settled = np.abs(pitch_down) < 2.0
@@ -882,6 +970,448 @@ def tower_archer(sim, seat, rng, facts=None, rows=None):
 
 
 UHC_SCRIPTED["tower_archer"] = tower_archer
+
+
+
+# Hazard scenarios. A live round against s91 2M: the round opened 24 blocks apart, the fighter
+# faced away for 43 s while he pillared 6 up and shot it, then he bridged over, poured lava from his pillar so it
+# flowed down onto the fighter and it burned from 17 to 4 and died. He also asked for water: wading is slow, so a
+# chaser should place blocks and jump onto them. Four opponents rebuild those situations. None is a ladder rung,
+# so the ladder, its difficulties and every measured mix stay as they were. SCENARIO_SETUP holds the round
+# opening each one is measured with (start gap, how far the fighter's first facing may be off), which
+# `uhc_stats.fight_env(sim_changes=...)` and the probes read.
+FAR_GAP = 24.0
+FAR_TOWER_UP = 6.0
+
+
+def far_level(sim, seat, rng, facts=None, rows=None):
+    """pvp_basic melee from a round that opens 24 blocks apart with the fighter facing any way at all."""
+    return O.pvp_basic(sim, seat, rng, facts, rows)
+
+
+def far_tower_archer(sim, seat, rng, facts=None, rows=None):
+    """tower_archer from 24 blocks: pillars 6 up where the round opens and shoots full draws from the top."""
+    return tower_archer(sim, seat, rng, facts, rows, up=FAR_TOWER_UP, latch=True)
+
+
+# Lava dropper, the way he did it live. It closes to DROP_START, pillars 2 to 4 blocks up right beside the
+# fighter, sneaks to the edge of its pillar facing back, and pours lava against the side of its top block, so the
+# source sits in the next column at the top block's height, over the fighter's head, and flows down onto it.
+# It leaves the lava running for DROP_HOLD ticks (or until the fighter has left the column), scoops it back up
+# with the empty bucket from the same spot and pours again when the fighter is back underneath. It comes down
+# and fights after DROP_LEAVE ticks with the fighter away, and it sword fights anyone who climbs up to it.
+DROP_START = 2.0
+DROP_UP = (2, 4)
+DROP_ABOVE = 2.0
+DROP_MAX_UP = 6
+DROP_HOLD = 60
+DROP_AWAY = 3.0
+DROP_GAP = 80
+DROP_BUILD_MAX = 120
+DROP_EDGE_MAX = 30
+DROP_POUR_MAX = 30
+DROP_LEAVE = 160
+DROP_EDGE = 0.72
+(DROP_FIGHT, DROP_BUILD, DROP_EDGE_STEP, DROP_POUR, DROP_HOLD_PHASE, DROP_SCOOP, DROP_WAIT, DROP_DOWN) = range(8)
+
+
+class DropMemory:
+    def __init__(self, n: int) -> None:
+        self.phase = np.zeros((n, 2), dtype=np.int64)
+        self.since = np.zeros((n, 2), dtype=np.int64)
+        self.tick = np.full((n, 2), -1, dtype=np.int64)
+        self.base = np.zeros((n, 2), dtype=np.int64)
+        self.cell = np.zeros((n, 2, 2), dtype=np.int64)
+        self.height = np.zeros((n, 2), dtype=np.int64)
+        self.normal = np.zeros((n, 2, 2), dtype=np.int64)
+        self.lava = np.zeros((n, 2), dtype=np.int64)
+        self.ready = np.zeros((n, 2), dtype=np.int64)
+        self.pours = np.zeros((n, 2), dtype=np.int64)
+
+
+def _drop_memory(sim) -> DropMemory:
+    if "uhc_drop" not in sim.__dict__ or sim.uhc_drop.phase.shape[0] != sim.n:
+        sim.uhc_drop = DropMemory(sim.n)
+    return sim.uhc_drop
+
+
+def _face_toward(sim, seat: int, picked: np.ndarray, a: np.ndarray, rows: np.ndarray, point: np.ndarray, pitch=None):
+    """Yaw toward a point on the given rows, and pitch toward it unless a pitch is given."""
+    if not len(rows):
+        return
+    eye = sim.eyes()[picked[rows], seat]
+    yaw, want_pitch = view_angles(point[rows] - eye)
+    yaw_error = wrap_degrees(yaw - sim.yaw[picked[rows], seat])
+    pitch_error = (want_pitch if pitch is None else pitch[rows]) - sim.pitch[picked[rows], seat]
+    _turn(a, rows, yaw_error, pitch_error)
+
+
+def _legal_only(legal: np.ndarray, codes: np.ndarray, press: np.ndarray):
+    """Drop an item choice the hand cannot make this decision (a bucket just emptied, the last block placed)."""
+    ok = legal[np.arange(len(codes)), codes] | (codes == I.NO_ITEM)
+    return np.where(ok, codes, I.NO_ITEM), press & ok
+
+
+def lava_dropper(sim, seat, rng, facts=None, rows=None):
+    """Pillar up beside the fighter and pour lava from the top so it flows down onto it, scoop it, repeat."""
+    picked = _rows_of(sim, rows)
+    n = len(picked)
+    a = O._pvp_fight(sim, seat, rng, APPLE_STYLE, facts, rows)
+    legal = _legal(sim, seat, picked)
+    mem = _drop_memory(sim)
+    other = 1 - seat
+    now = np.asarray(sim.ticks)[picked]
+    restart = now < mem.tick[picked, seat]
+    mem.tick[picked, seat] = now
+    for field in (mem.phase, mem.since, mem.pours, mem.ready):
+        field[picked[restart], seat] = 0
+    me = sim.pos[picked, seat]
+    them = sim.pos[picked, other]
+    gap = np.hypot(them[:, 0] - me[:, 0], them[:, 2] - me[:, 2])
+    grounded = sim.on_ground[picked, seat]
+    lava_count = sim.items.count[picked, seat, I.LAVA_BUCKET]
+    phase = mem.phase[picked, seat].copy()
+    since = mem.since[picked, seat] + 1
+    codes = np.zeros(n, dtype=np.int64)
+    press = np.zeros(n, dtype=bool)
+    sneak = np.zeros(n, dtype=np.int64)
+
+    def geometry():
+        base = mem.base[picked, seat]
+        top = base + mem.height[picked, seat]
+        centre = mem.cell[picked, seat].astype(float) + 0.5
+        normal = mem.normal[picked, seat]
+        # The lava cell: the column next to the pillar on the fighter's side, at the top block's height.
+        lava_x = mem.cell[picked, seat, 0] + normal[:, 0]
+        lava_z = mem.cell[picked, seat, 1] + normal[:, 1]
+        to_column = np.hypot(them[:, 0] - (lava_x + 0.5), them[:, 2] - (lava_z + 0.5))
+        return base, top, centre, normal, lava_x, top - 1, lava_z, to_column
+
+    base, top, centre, normal, lava_x, lava_y, lava_z, to_column = geometry()
+    fell = np.isin(phase, (DROP_EDGE_STEP, DROP_POUR, DROP_HOLD_PHASE, DROP_SCOOP, DROP_WAIT)) & grounded & (me[:, 1] < top - 0.6)
+    phase[fell] = DROP_FIGHT
+    since[fell] = 0
+
+    # FIGHT: melee, and once a drop is ready walk straight in to DROP_START, then start the pillar.
+    fight = phase == DROP_FIGHT
+    ready = fight & (lava_count > 0) & legal[:, I.BLOCK] & (now >= mem.ready[picked, seat]) & ~sim.combat.in_lava[picked, seat]
+    closing = ready & (gap > DROP_START) & (gap < 6.0)
+    if closing.any():
+        rows_ = np.flatnonzero(closing)
+        _face_toward(sim, seat, picked, a, rows_, them + np.array([0.0, C.PLAYER_HEIGHT / 2.0, 0.0]))
+        a[rows_, A.FORWARD] = A.KEY_FORWARD
+        a[rows_, A.SPRINT] = 1
+        a[rows_, A.ATTACK] = 0  # a hit knocks the fighter back out of DROP_START
+    start = ready & (gap <= DROP_START) & grounded
+    if start.any():
+        r = picked[start]
+        mem.base[r, seat] = np.floor(me[start, 1] + 1e-6).astype(np.int64)
+        mem.cell[r, seat, 0] = np.floor(me[start, 0]).astype(np.int64)
+        mem.cell[r, seat, 1] = np.floor(me[start, 2]).astype(np.int64)
+        lift = rng.integers(DROP_UP[0], DROP_UP[1] + 1, size=int(start.sum()))
+        need = np.ceil(them[start, 1] - mem.base[r, seat] + DROP_ABOVE + 1.0).astype(np.int64)
+        mem.height[r, seat] = np.clip(np.maximum(lift, need), DROP_UP[0], DROP_MAX_UP)
+        phase[start] = DROP_BUILD
+        since[start] = 0
+        base, top, centre, normal, lava_x, lava_y, lava_z, to_column = geometry()
+
+    # BUILD: the block pillar, standing still, as tower_archer builds it.
+    build = phase == DROP_BUILD
+    if build.any():
+        pitch_down = 90.0 - sim.pitch[picked, seat]
+        _yaw_idx, down_idx = A.turn_indices(np.zeros(n), pitch_down)
+        settled = np.abs(pitch_down) < 2.0
+        above = me[:, 1] - np.floor(me[:, 1] + 1e-6)
+        slow = sim.vel[picked, seat, 1] < 0.25
+        for head, value in ((A.FORWARD, A.NEUTRAL_FORWARD), (A.STRAFE, A.NEUTRAL_STRAFE), (A.SPRINT, 0), (A.ATTACK, 0)):
+            a[build, head] = value
+        a[build, A.YAW] = A.NEUTRAL_YAW
+        a[build, A.PITCH] = down_idx[build]
+        a[build, A.JUMP] = (settled & grounded)[build]
+        codes[build] = I.BLOCK
+        press[build] = (settled & ~grounded & (above >= 0.0) & slow & _fresh(sim, seat, picked, I.BLOCK))[build]
+        done = build & grounded & (me[:, 1] >= top - 0.01)
+        if done.any():
+            r = picked[done]
+            # The pillar is wherever the body ended up (momentum from the run in can carry it a cell on).
+            mem.cell[r, seat, 0] = np.floor(me[done, 0]).astype(np.int64)
+            mem.cell[r, seat, 1] = np.floor(me[done, 2]).astype(np.int64)
+            centre = mem.cell[picked, seat].astype(float) + 0.5
+            d = them[done][:, [0, 2]] - centre[done]
+            nx = np.where(np.abs(d[:, 0]) >= np.abs(d[:, 1]), np.sign(d[:, 0]), 0).astype(np.int64)
+            nz = np.where(np.abs(d[:, 0]) < np.abs(d[:, 1]), np.sign(d[:, 1]), 0).astype(np.int64)
+            nx[(nx == 0) & (nz == 0)] = 1
+            mem.normal[r, seat, 0] = nx
+            mem.normal[r, seat, 1] = nz
+            phase[done] = DROP_EDGE_STEP
+            since[done] = 0
+        give_up = build & ~done & ((since > DROP_BUILD_MAX) | ~legal[:, I.BLOCK])
+        phase[give_up] = DROP_DOWN
+        since[give_up] = 0
+        base, top, centre, normal, lava_x, lava_y, lava_z, to_column = geometry()
+
+    # EDGE: sneak backwards to the edge on the fighter's side, facing back at the pillar.
+    face_point = np.stack([centre[:, 0] + normal[:, 0] * 0.45, top - 0.5, centre[:, 1] + normal[:, 1] * 0.45], axis=1)
+    edge = phase == DROP_EDGE_STEP
+    if edge.any():
+        rows_ = np.flatnonzero(edge)
+        back_point = np.stack([centre[:, 0] - normal[:, 0] * 2.0, top - 0.5, centre[:, 1] - normal[:, 1] * 2.0], axis=1)
+        _face_toward(sim, seat, picked, a, rows_, back_point, pitch=np.full(n, 75.0))
+        a[edge, A.FORWARD] = A.KEY_BACK
+        a[edge, A.STRAFE] = A.NEUTRAL_STRAFE
+        a[edge, A.SPRINT] = 0
+        a[edge, A.JUMP] = 0
+        a[edge, A.ATTACK] = 0
+        sneak[edge] = 1
+        out = (me[:, 0] - centre[:, 0]) * normal[:, 0] + (me[:, 2] - centre[:, 1]) * normal[:, 1]
+        reached = edge & ((out >= DROP_EDGE) | (since > DROP_EDGE_MAX))
+        phase[reached] = DROP_POUR
+        since[reached] = 0
+        mem.lava[picked[reached], seat] = lava_count[reached]
+
+    # POUR: lava against the pillar's top block, which puts the source in the fighter's column, up high.
+    pour = phase == DROP_POUR
+    if pour.any():
+        sneak[pour] = 1
+        aimed = _aim_point(sim, seat, picked, a, pour, face_point, tolerance=2.5)
+        a[pour, A.ATTACK] = 0
+        codes[pour] = I.LAVA_BUCKET
+        press |= pour & aimed & _fresh(sim, seat, picked, I.LAVA_BUCKET)
+        poured = pour & (lava_count < mem.lava[picked, seat])
+        phase[poured] = DROP_HOLD_PHASE
+        since[poured] = 0
+        mem.pours[picked[poured], seat] += 1
+        lost = pour & ~poured & ((since > DROP_POUR_MAX) | ~legal[:, I.LAVA_BUCKET])
+        phase[lost] = DROP_WAIT
+        since[lost] = 0
+
+    # HOLD: let it run, watch the fighter, swing at anyone who climbs into reach.
+    hold = phase == DROP_HOLD_PHASE
+    if hold.any():
+        sneak[hold] = 1
+        a[hold, A.FORWARD] = A.NEUTRAL_FORWARD
+        a[hold, A.STRAFE] = A.NEUTRAL_STRAFE
+        a[hold, A.SPRINT] = 0
+        a[hold, A.JUMP] = 0
+        scoop = hold & ((since > DROP_HOLD) | (to_column > DROP_AWAY))
+        phase[scoop] = DROP_SCOOP
+        since[scoop] = 0
+        mem.lava[picked[scoop], seat] = lava_count[scoop]
+
+    # SCOOP: the empty bucket on the source, from the same spot.
+    lava_point = np.stack([lava_x + 0.5, lava_y + 0.5, lava_z + 0.5], axis=1).astype(float)
+    scoop = phase == DROP_SCOOP
+    if scoop.any():
+        sneak[scoop] = 1
+        aimed = _aim_point(sim, seat, picked, a, scoop, lava_point, tolerance=3.0)
+        a[scoop, A.ATTACK] = 0
+        codes[scoop] = I.EMPTY_BUCKET
+        press |= scoop & aimed & _fresh(sim, seat, picked, I.EMPTY_BUCKET)
+        back = scoop & (lava_count > mem.lava[picked, seat])
+        over = scoop & ~back & ((since > DROP_POUR_MAX) | ~legal[:, I.EMPTY_BUCKET])
+        phase[back | over] = DROP_WAIT
+        since[back | over] = 0
+        mem.ready[picked[back | over], seat] = now[back | over] + DROP_GAP // 2
+
+    # WAIT: up top at the edge. Pour again once the fighter is back under the column, come down after DROP_LEAVE.
+    wait = phase == DROP_WAIT
+    if wait.any():
+        sneak[wait] = 1
+        a[wait, A.FORWARD] = A.NEUTRAL_FORWARD
+        a[wait, A.STRAFE] = A.NEUTRAL_STRAFE
+        a[wait, A.SPRINT] = 0
+        a[wait, A.JUMP] = 0
+        under = (to_column <= 1.0) & (lava_y >= them[:, 1] + DROP_ABOVE)
+        again = wait & under & (lava_count > 0) & (now >= mem.ready[picked, seat])
+        phase[again] = DROP_POUR
+        since[again] = 0
+        mem.lava[picked[again], seat] = lava_count[again]
+        leave = wait & ~again & (since > DROP_LEAVE) & (gap > 4.0)
+        phase[leave] = DROP_DOWN
+        since[leave] = 0
+
+    # DOWN: walk off toward the fighter and fight on the ground again.
+    down = phase == DROP_DOWN
+    if down.any():
+        rows_ = np.flatnonzero(down)
+        _face_toward(sim, seat, picked, a, rows_, them + np.array([0.0, C.PLAYER_HEIGHT / 2.0, 0.0]))
+        a[down, A.FORWARD] = A.KEY_FORWARD
+        a[down, A.SPRINT] = 0
+        landed = down & grounded & (me[:, 1] < base + 0.5)
+        back_to_fight = landed | (down & (since > 80))
+        phase[back_to_fight] = DROP_FIGHT
+        since[back_to_fight] = 0
+        mem.ready[picked[back_to_fight], seat] = now[back_to_fight] + DROP_GAP
+
+    # Out of its own lava whatever it was doing.
+    burning = np.flatnonzero(sim.combat.in_lava[picked, seat])
+    if len(burning):
+        a[burning, A.FORWARD] = A.KEY_BACK
+        a[burning, A.JUMP] = 1
+        sneak[burning] = 0
+    a[:, A.SNEAK] = sneak
+    mem.phase[picked, seat] = phase
+    mem.since[picked, seat] = since
+    return _finish(sim, seat, picked, a, *_legal_only(legal, codes, press))
+
+
+# Water runner: keeps water between itself and the chaser. Once the chaser is 2.5 to 5 blocks away it pours a
+# source on the chaser's own floor cell, sprints away until it is out of the spread (the pool runs about 7 blocks
+# from the source, 5 ticks a block), then turns and shoots full draws while the chaser wades, and melee fights
+# whoever reaches it. Wading costs about two thirds of the speed (0.19 blocks a decision against 0.55 on land),
+# so the fast answer for the chaser is to place blocks and walk over them.
+RUN_POUR_NEAR = 2.5
+RUN_POUR_FAR = 5.0
+RUN_GAP = 140
+RUN_AWAY = 9.0
+RUN_FLEE_MAX = 50
+RUN_KITE_MAX = 120
+RUN_MELEE = 4.0
+(RUN_FIGHT, RUN_POUR, RUN_FLEE, RUN_KITE) = range(4)
+
+
+class RunMemory:
+    def __init__(self, n: int) -> None:
+        self.phase = np.zeros((n, 2), dtype=np.int64)
+        self.since = np.zeros((n, 2), dtype=np.int64)
+        self.tick = np.full((n, 2), -1, dtype=np.int64)
+        self.ready = np.zeros((n, 2), dtype=np.int64)
+        self.water = np.zeros((n, 2), dtype=np.int64)
+        self.source = np.zeros((n, 2, 3), dtype=float)
+        self.pours = np.zeros((n, 2), dtype=np.int64)
+
+
+def _run_memory(sim) -> RunMemory:
+    if "uhc_run" not in sim.__dict__ or sim.uhc_run.phase.shape[0] != sim.n:
+        sim.uhc_run = RunMemory(sim.n)
+    return sim.uhc_run
+
+
+def _shoot(sim, seat, picked, a, rows_mask):
+    """Full draws at the chest with the drop allowed for, standing still (tower_archer's aim)."""
+    eye = _eyes(sim)[picked, seat]
+    chest = sim.pos[picked, 1 - seat].copy()
+    chest[:, 1] += C.PLAYER_HEIGHT / 2.0
+    delta = chest - eye
+    flat = np.maximum(np.hypot(delta[:, 0], delta[:, 2]), 1e-3)
+    flight = flat / C.BOW_MAX_SPEED
+    drop = 0.5 * C.ARROW_GRAVITY * flight * flight
+    yaw_error = (np.degrees(np.arctan2(-delta[:, 0], delta[:, 2])) - sim.yaw[picked, seat] + 180.0) % 360.0 - 180.0
+    pitch_error = -np.degrees(np.arctan2(delta[:, 1] + drop, flat)) - sim.pitch[picked, seat]
+    yaw_idx, pitch_idx = A.turn_indices(yaw_error, pitch_error)
+    holding = sim.weapon[picked, seat] == C.BOW
+    aimed = (np.abs(yaw_error) < 3.0) & (np.abs(pitch_error) < 3.0)
+    release = holding & (sim.draw_ticks[picked, seat] >= C.BOW_FULL_DRAW_TICKS) & aimed
+    for head, value in ((A.FORWARD, A.NEUTRAL_FORWARD), (A.STRAFE, A.NEUTRAL_STRAFE), (A.SPRINT, 0), (A.ATTACK, 0), (A.JUMP, 0)):
+        a[rows_mask, head] = value
+    a[rows_mask, A.YAW] = yaw_idx[rows_mask]
+    a[rows_mask, A.PITCH] = pitch_idx[rows_mask]
+    a[rows_mask, A.WEAPON] = np.where(holding, A.WEAPON_KEEP, A.WEAPON_ACTION[C.BOW])[rows_mask]
+    a[rows_mask, A.USE] = (holding & ~release)[rows_mask]
+
+
+def water_runner(sim, seat, rng, facts=None, rows=None):
+    """Pour water on the chaser's floor, run out of the pool, shoot while it wades, melee whoever gets out."""
+    picked = _rows_of(sim, rows)
+    n = len(picked)
+    a = O._pvp_fight(sim, seat, rng, BUCKET_STYLE, facts, rows)
+    legal = _legal(sim, seat, picked)
+    mem = _run_memory(sim)
+    other = 1 - seat
+    now = np.asarray(sim.ticks)[picked]
+    restart = now < mem.tick[picked, seat]
+    mem.tick[picked, seat] = now
+    for field in (mem.phase, mem.since, mem.ready, mem.pours):
+        field[picked[restart], seat] = 0
+    known, gap = _enemy(sim, seat, picked)
+    combat = sim.combat
+    grounded = sim.on_ground[picked, seat]
+    water_count = sim.items.count[picked, seat, I.WATER_BUCKET]
+    phase = mem.phase[picked, seat].copy()
+    since = mem.since[picked, seat] + 1
+    codes = np.zeros(n, dtype=np.int64)
+    press = np.zeros(n, dtype=bool)
+    me = sim.pos[picked, seat]
+
+    fight = phase == RUN_FIGHT
+    start = (fight & legal[:, I.WATER_BUCKET] & grounded & ~combat.in_water[picked, seat] & (now >= mem.ready[picked, seat])
+             & (gap >= RUN_POUR_NEAR) & (gap <= RUN_POUR_FAR) & ~combat.in_water[picked, other])
+    phase[start] = RUN_POUR
+    since[start] = 0
+    mem.water[picked[start], seat] = water_count[start]
+
+    pour = phase == RUN_POUR
+    if pour.any():
+        point = _floor_cell(sim, seat, picked, known, 0.0)
+        aimed = _aim_point(sim, seat, picked, a, pour, point)
+        codes[pour] = I.WATER_BUCKET
+        press |= pour & aimed & _fresh(sim, seat, picked, I.WATER_BUCKET)
+        poured = pour & (water_count < mem.water[picked, seat])
+        mem.source[picked[poured], seat] = point[poured]
+        mem.pours[picked[poured], seat] += 1
+        phase[poured] = RUN_FLEE
+        since[poured] = 0
+        missed = pour & ~poured & ((since > 20) | (gap < 2.0) | (gap > RUN_POUR_FAR + 1.0))
+        phase[missed] = RUN_FIGHT
+        since[missed] = 0
+        mem.ready[picked[poured | missed], seat] = now[poured | missed] + RUN_GAP
+
+    source = mem.source[picked, seat]
+    from_source = np.hypot(me[:, 0] - source[:, 0], me[:, 2] - source[:, 2])
+    flee = phase == RUN_FLEE
+    if flee.any():
+        rows_ = np.flatnonzero(flee)
+        away = me.copy()
+        away[:, 0] = me[:, 0] + (me[:, 0] - source[:, 0])
+        away[:, 2] = me[:, 2] + (me[:, 2] - source[:, 2])
+        away[:, 1] = me[:, 1] + C.EYE_HEIGHT
+        _face_toward(sim, seat, picked, a, rows_, away, pitch=np.zeros(n))
+        a[flee, A.FORWARD] = A.KEY_FORWARD
+        a[flee, A.STRAFE] = A.NEUTRAL_STRAFE
+        a[flee, A.SPRINT] = 1
+        a[flee, A.ATTACK] = 0
+        a[flee, A.JUMP] = (grounded & combat.in_water[picked, seat])[flee]
+        out = flee & ~combat.in_water[picked, seat] & ((from_source >= RUN_AWAY) | (since > RUN_FLEE_MAX))
+        phase[out] = RUN_KITE
+        since[out] = 0
+
+    kite = phase == RUN_KITE
+    if kite.any():
+        bow = combat.has_bow[picked, seat] & (sim.ammo[picked, seat] > 0)
+        shooting = kite & bow & (gap > RUN_MELEE) & combat.in_water[picked, other]
+        _shoot(sim, seat, picked, a, shooting)
+        watching = kite & ~shooting & (gap > RUN_MELEE)
+        if watching.any():
+            rows_ = np.flatnonzero(watching)
+            _face_toward(sim, seat, picked, a, rows_, known + np.array([0.0, C.PLAYER_HEIGHT / 2.0, 0.0]))
+            for head, value in ((A.FORWARD, A.NEUTRAL_FORWARD), (A.STRAFE, A.NEUTRAL_STRAFE), (A.SPRINT, 0), (A.JUMP, 0)):
+                a[watching, head] = value
+        back = kite & ((gap <= RUN_MELEE) | (since > RUN_KITE_MAX) | (~combat.in_water[picked, other] & (since > 30)))
+        phase[back] = RUN_FIGHT
+        since[back] = 0
+    swim = np.flatnonzero(combat.in_water[picked, seat] & (phase == RUN_FIGHT) & (gap > RUN_MELEE))
+    if len(swim):
+        a[swim, A.JUMP] = 1
+    mem.phase[picked, seat] = phase
+    mem.since[picked, seat] = since
+    return _finish(sim, seat, picked, a, *_legal_only(legal, codes, press))
+
+
+HAZARD_SCRIPTED: dict[str, Callable] = {
+    "far_level": far_level,
+    "far_tower_archer": far_tower_archer,
+    "lava_dropper": lava_dropper,
+    "water_runner": water_runner,
+}
+UHC_SCRIPTED.update(HAZARD_SCRIPTED)
+# How each hazard round opens: both 24 blocks apart, and for the 2 far ones the fighter's first facing is
+# anywhere in a full circle (face_noise_deg 180), which is what the live round did.
+SCENARIO_SETUP: dict[str, dict] = {
+    "far_level": {"spawn_min": FAR_GAP, "spawn_max": FAR_GAP, "face_noise_deg": 180.0},
+    "far_tower_archer": {"spawn_min": FAR_GAP, "spawn_max": FAR_GAP, "face_noise_deg": 180.0},
+    "lava_dropper": {"spawn_min": FAR_GAP, "spawn_max": FAR_GAP},
+    "water_runner": {"spawn_min": FAR_GAP, "spawn_max": FAR_GAP},
+}
 DIFFICULTY: dict[str, float] = {rung.name: rung.difficulty for rung in LADDER}
 
 # The ladder on its own, for the benchmark. Held-out seeds, every rung equally often.
@@ -984,14 +1514,59 @@ class UhcLadderEnv(UhcVecEnv):
 
     def _opponent_actions(self) -> np.ndarray:
         sim = self.sim
-        base = self.pool.act(sim, 1).copy()
-        codes = uhc_item_codes(sim, 1)
+        if OPP_HOLD > 1:
+            base, codes = self._held_opponent()
+        else:
+            base = self._pool_act().copy()
+            codes = uhc_item_codes(sim, 1)
         asked = codes != I.NO_ITEM
+        # an opponent that eats by its own rule (the Dominance clone) marks its arenas, read and cleared here.
+        own = sim.__dict__.get("opponent_own_eating")
+        if own is not None:
+            asked = asked | own
+            own[:] = False
         if self.opponent_eats:
             low = ~asked & (sim.hp[:, 1] < OPPONENT_EAT_HEALTH) & (sim.items.count[:, 1, I.GOLDEN_APPLE] > 0)
             codes[low] = I.GOLDEN_APPLE
             base[low, A.USE] = 1
         return self.hands.apply(1, base, codes)
+
+    def _held_opponent(self) -> tuple[np.ndarray, np.ndarray]:
+        """The opt in plan hold (UHC_OPP_HOLD=k): the scripted opponents decide on 1 decision in k, all arenas on
+        the same decision so the pool's per call cost is saved too, and a round that restarted decides at once.
+        In between each arena repeats its last keys and item, without turning again (the look heads are relative
+        steps) and without a second swing. This changes how the opponents play, so it is off unless asked for."""
+        sim = self.sim
+        n = sim.n
+        state = getattr(self, "_hold", None)
+        if state is None:
+            state = self._hold = {
+                "step": 0,
+                "ticks": np.full(n, np.iinfo(np.int64).max, dtype=np.int64),
+                "base": np.zeros((n, len(A.NVEC)), dtype=np.int64),
+                "codes": np.zeros(n, dtype=np.int64),
+            }
+        ticks = np.asarray(sim.ticks, dtype=np.int64)
+        fresh = (ticks < state["ticks"]) | (state["step"] % OPP_HOLD == 0)
+        state["step"] += 1
+        base = self._pool_act(only=fresh).copy()
+        codes = uhc_item_codes(sim, 1)
+        held = ~fresh
+        base[held] = state["base"][held]
+        codes[held] = state["codes"][held]
+        keep = base[fresh].copy()
+        keep[:, A.YAW] = A.NEUTRAL_YAW
+        keep[:, A.PITCH] = A.NEUTRAL_PITCH
+        keep[:, A.ATTACK] = 0
+        state["base"][fresh] = keep
+        state["codes"][fresh] = codes[fresh]
+        state["ticks"][fresh] = ticks[fresh]
+        return base, codes
+
+
+# Opt in: the scripted opponents hold their plan for this many decisions (`UhcLadderEnv._held_opponent`).
+# 1 is off. It changes their play, so it is a measured choice, never a default.
+OPP_HOLD = max(int(os.environ.get("UHC_OPP_HOLD", "1") or 1), 1)
 
 
 FULL_KIT = UhcKitRules(full_rate=1.0, empty_rate=0.0, gear_drop=0.0, armor_drop=0.0)
@@ -1141,6 +1716,8 @@ __all__ = [
     "UHC_FIGHT_MIX",
     "UHC_LADDER_MIX",
     "UHC_SCRIPTED",
+    "HAZARD_SCRIPTED",
+    "SCENARIO_SETUP",
     "Rung",
     "UhcLadderEnv",
     "ladder_env",
@@ -1151,5 +1728,19 @@ __all__ = [
 ]
 
 
+# Dominance clone. The public server side bot that beat UHC-G93-X4 40 rounds to 0 live, copied from
+# its decompiled jar rule by rule (dominance.py). Not a ladder rung, so the ladder, its difficulties and every measured
+# mix stay as they were. The live bench opens its rounds 12 blocks apart (uhc_bench.js --gap 12), so the clone's
+# rounds do too. `dominance` is the hard setting (DOM_LEVEL=machine switches it), `dominance_machine` always machine.
+from .dominance import dominance, dominance_machine  # noqa: E402
+
+UHC_SCRIPTED["dominance"] = dominance
+UHC_SCRIPTED["dominance_machine"] = dominance_machine
+DOM_GAP = 12.0
+SCENARIO_SETUP["dominance"] = {"spawn_min": DOM_GAP, "spawn_max": DOM_GAP}
+SCENARIO_SETUP["dominance_machine"] = {"spawn_min": DOM_GAP, "spawn_max": DOM_GAP}
+
+
 if __name__ == "__main__":
     main()
+

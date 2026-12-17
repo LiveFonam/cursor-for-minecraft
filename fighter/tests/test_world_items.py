@@ -895,11 +895,12 @@ def test_a_saved_state_without_tool_fields_still_resets():
 
 
 def _lift_pair(raw, floor_y):
-    flat = Sim(1, SimConfig(armor="none", arena_half=10000.0))
+    # The lift-off rule is the vanilla client's, so both seats run it.
+    flat = Sim(1, SimConfig(armor="none", arena_half=10000.0, client_model="vanilla"))
     flat.pos[0, 0] = [0.0, 0.0, -6.0]
     flat.pos[0, 1] = [0.0, 0.0, 6.0]
-    terrain = Sim(1, SimConfig(armor="none", arena_half=10000.0))
-    terrain.attach_world(make(raw, config=NO_RANDOM))
+    terrain = Sim(1, SimConfig(armor="none", arena_half=10000.0, client_model="vanilla"))
+    terrain.attach_world(make(raw, config=NO_RANDOM, client_model="vanilla"))
     terrain.pos[0, 0] = [16.5, floor_y, 10.5]
     terrain.pos[0, 1] = [16.5, floor_y, 22.5]
     for sim in (flat, terrain):
@@ -972,7 +973,7 @@ def test_the_copy_lands_on_a_raised_block():
 
 @pytest.mark.parametrize("name", ["surface", "full"])
 def test_named_profiles_use_the_lift_off_rule(name, tmp_path):
-    sim = Sim(1, SimConfig(armor="none", profile=name, world_size=64, world_cache=str(tmp_path)))
+    sim = Sim(1, SimConfig(armor="none", profile=name, world_size=64, world_cache=str(tmp_path), client_model="vanilla"))
     action = np.tile(A.idle_action(), (1, 2, 1))
     for _ in range(6):
         sim._tick(action, first=True)

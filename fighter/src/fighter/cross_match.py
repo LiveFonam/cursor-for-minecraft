@@ -16,8 +16,8 @@ inventory would only change the item counters the UHC network sees for its enemy
 
 Run it as
 
-    uv run python -m fighter.cross_match --model ../weights/uhc/UHC-G91-X2.zip
-        --axe <an axe fighter policy.npz>
+    uv run python -m fighter.cross_match --model ~/uhc-ladder/s2/model/fight.zip
+        --axe ~/pipeline/jobs/axe-arena-evolve-4/work/run/members/g02-03/fighter/policy.npz
         --rounds 200
 
 and add --control to put masked random play in the UHC seat instead of the network, which is

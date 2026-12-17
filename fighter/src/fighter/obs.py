@@ -385,4 +385,22 @@ def build_masks(
     return mask
 
 
-__all__ = ["MAX_ARROWS", "OBS_DIM", "build_masks", "build_obs", "intercept_angles", "view_angles"]
+def shared_masks(sim: Sim, seat: int, rows: np.ndarray | None, facts=None) -> np.ndarray:
+    """`build_masks(sim, seat, rows=rows)`, cut from one build of every arena when the pool's facts carry a cache.
+
+    `OpponentPool.act` gives its `Facts` a `cache` dict, so the opponents of one decision share 1 mask build per seat
+    instead of 1 per opponent type. Every entry of the mask is worked out from its own arena only, so rows cut
+    from the whole build are the rows a build of just them gives. Only opponents that change none of the mask's
+    inputs before asking may use it (synth_bot writes `shield_ticks` first, so it builds its own).
+    """
+    cache = getattr(facts, "cache", None)
+    if cache is None:
+        return build_masks(sim, seat, rows=rows)
+    key = ("masks", seat)
+    full = cache.get(key)
+    if full is None:
+        full = cache[key] = build_masks(sim, seat)
+    return full.copy() if rows is None else full[np.asarray(rows)]
+
+
+__all__ = ["MAX_ARROWS", "OBS_DIM", "build_masks", "build_obs", "intercept_angles", "shared_masks", "view_angles"]

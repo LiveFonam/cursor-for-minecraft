@@ -280,9 +280,21 @@ def test_hurt_window_lasts_ten_ticks():
 
 def test_shield_blocks_only_after_raise_delay():
     sim = make_sim()
+    sim.cfg.shield_fast_raise = 0.0
     aim_at_chest(sim, 0)
     guard = press(sim, seat=1, use=1)
     run_ticks(sim, guard, C.SHIELD_RAISE_TICKS - 1)
+    assert not sim.shield_active[0, 1]
+    sim._tick(guard, first=True)
+    assert sim.shield_active[0, 1]
+
+
+def test_fast_shield_raise_blocks_one_tick_sooner():
+    sim = make_sim()
+    sim.cfg.shield_fast_raise = 1.0
+    aim_at_chest(sim, 0)
+    guard = press(sim, seat=1, use=1)
+    run_ticks(sim, guard, C.SHIELD_RAISE_TICKS - 2)
     assert not sim.shield_active[0, 1]
     sim._tick(guard, first=True)
     assert sim.shield_active[0, 1]

@@ -219,7 +219,10 @@ def test_recorded_blocked_arrows_turn_back():
         assert sim.hp[0, 1] == C.MAX_HEALTH
         assert sim.hurt_timer[0, 1] > 0
         assert sim.last_damage[0, 1] == 0.0
-        assert sim.vel[0, 1, 2] > 0.0
+        # a blocked arrow knocks back only the server's copy, no velocity packet reaches the client
+        # (0 of 19 blocked arrows moved the player on Paper 1.21.11, physics bench c4m-fidelity item 15)
+        assert sim.combat.server_vel[0, 1, 2] > 0.0
+        assert sim.vel[0, 1, 2] == 0.0
         sim._step_arrows()
         assert sim.stuck_on[0, 0]
         assert sim.stuck_pos[0, 0] == pytest.approx(shot["stuck"], abs=CONTACT_TOLERANCE)

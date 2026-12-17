@@ -504,7 +504,7 @@ def test_an_unknown_shield_rule_is_still_refused():
 
 
 def test_it_never_throws_a_sword_into_a_facing_shield():
-    """The point, and a real gap. It used to swing whenever the ray was on the body.
+    """His point, and a real gap. It used to swing whenever the ray was on the body.
 
     The simulator blocks only a hit arriving in front, `blocked = lands & (sim.shield_active & front)`, and
     only an axe breaks a shield, `breaks = blocked & (sim.weapon == C.AXE)`. So an axe swing into a raised

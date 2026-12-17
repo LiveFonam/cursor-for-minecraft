@@ -26,7 +26,7 @@ from . import actions as A
 from . import constants as C
 from .combat import _ray_entry
 from .farmwatch import fit_to_mask
-from .obs import build_masks, view_angles, wrap_degrees
+from .obs import shared_masks, view_angles, wrap_degrees
 from .sim import look_vectors
 
 EYE = np.array([0.0, C.EYE_HEIGHT, 0.0])
@@ -204,7 +204,7 @@ def _follow(state, me: np.ndarray, target: np.ndarray, active: np.ndarray) -> tu
     return walking, heading
 
 
-def _emit(sim, seat, picked, rows, scene, state, hit, whiff, yaw, pitch, jump) -> np.ndarray:
+def _emit(sim, seat, picked, rows, scene, state, hit, whiff, yaw, pitch, jump, facts=None) -> np.ndarray:
     """Write the look onto the view and turn the held keys into one legal action per arena."""
     swing = hit | whiff
     if hit.any():
@@ -228,10 +228,10 @@ def _emit(sim, seat, picked, rows, scene, state, hit, whiff, yaw, pitch, jump) -
     a[:, A.JUMP] = jump | state.jump
     a[:, A.ATTACK] = np.where(swing, A.ATTACK_CLICK, 0)
     a[:, A.USE] = state.shield & ~swing
-    return fit_to_mask(a, build_masks(sim, seat, rows=rows), A.NVEC)
+    return fit_to_mask(a, shared_masks(sim, seat, rows, facts), A.NVEC)
 
 
-def _play(sim, seat: int, rng: np.random.Generator, rows, bot: Bot) -> np.ndarray:
+def _play(sim, seat: int, rng: np.random.Generator, rows, bot: Bot, facts=None) -> np.ndarray:
     """Run one decision of a bot for the arenas it owns."""
     picked = np.arange(sim.n) if rows is None else np.asarray(rows)
     if "open_bots" not in sim.__dict__:
@@ -261,7 +261,7 @@ def _play(sim, seat: int, rng: np.random.Generator, rows, bot: Bot) -> np.ndarra
         else:
             state.queued_hit |= out.hit
             state.queued_whiff |= out.whiff
-    actions = _emit(sim, seat, picked, rows, scene, state, hit, whiff, yaw, pitch, jump)
+    actions = _emit(sim, seat, picked, rows, scene, state, hit, whiff, yaw, pitch, jump, facts)
     memory.save(picked, seat, state)
     return actions
 
@@ -428,9 +428,9 @@ SWEAT = Bot("sweat_sword", SWEAT_FIELDS, _sweat_start, _sweat_tick)
 
 def mineflayer_pvp(sim, seat, rng, facts=None, rows=None):
     """Follows, swings on a jittered sword timer and holds its shield up between swings."""
-    return _play(sim, seat, rng, rows, MINEFLAYER)
+    return _play(sim, seat, rng, rows, MINEFLAYER, facts)
 
 
 def sweat_sword(sim, seat, rng, facts=None, rows=None):
     """Sword only. Reacts a beat late, strafes in bursts, jumps for crits and resets its sprint."""
-    return _play(sim, seat, rng, rows, SWEAT)
+    return _play(sim, seat, rng, rows, SWEAT, facts)

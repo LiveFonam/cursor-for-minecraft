@@ -1,7 +1,7 @@
 """Live block names. The live client used to report blocks with its own numeric codes, which were
 not the simulator's ids, so a player's cobblestone pillar arrived as stone and the anti tower scripts never
 fired live, water arrived as dirt and lava as a solid block. These pin the name mapping and replay the
-situation from a recorded live round: the player pillared 6 up, 24 blocks away, and the bot never reacted."""
+situation from his round: he pillared 6 up, 24 blocks away, and the bot never reacted."""
 
 import os
 
@@ -30,7 +30,7 @@ def _pillar_round(monkeypatch):
     live = LiveObs(world_size=128, flat=True)
     sim = live.sim
     floor = 65.0  # feet on the drill floor, whose top block is at y 64
-    # the bot on the floor, the player 24 blocks away on a 6 block cobblestone pillar, as in the replay
+    # the bot on the floor, him 24 blocks away on a 6 block cobblestone pillar, as in the replay
     sim.pos[0, 0] = [60.5, floor, 60.5]
     sim.pos[0, 1] = [84.5, floor + 6, 60.5]
     sim.on_ground[0] = True

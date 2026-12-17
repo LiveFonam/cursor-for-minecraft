@@ -20,6 +20,8 @@ something a player can see on their screen or in their inventory.
 
 from __future__ import annotations
 
+from contextlib import nullcontext
+
 import numpy as np
 
 from . import constants as C
@@ -181,6 +183,8 @@ class LiveObs:
         self.sim.world.reset(np.ones(1, dtype=bool))
         self.ticks_seen = 0
         self.missing = []
+        # The opponent view (view_delay.py, opt in through UHC_VIEW_*): the first report of a round fills its ring.
+        self._fresh_round = True
 
     def close(self) -> None:
         self.env.close()
@@ -353,8 +357,19 @@ class LiveObs:
         self._blocks(state)
         self.sim.update_sight()
         self.ticks_seen += 1
-        obs = np.clip(self.interface.observe(self.sim, 0, self.env.max_ticks), -5.0, 5.0)
-        masks = self.interface.masks(self.sim, 0)
+        # (view_delay.py): with UHC_VIEW_* set the environment carries an opponent view. Each report is kept,
+        # and the inputs, masks and scripts read the other player as reported k ticks ago, the fighter's own body as
+        # reported now, exactly as the training environment does. With no view this is the old path.
+        view = self.env.__dict__.get("opp_view")
+        if view is not None:
+            if getattr(self, "_fresh_round", True):
+                view.start(np.array([0]))
+            else:
+                view.record()
+        self._fresh_round = False
+        with nullcontext() if view is None else view.seen():
+            obs = np.clip(self.interface.observe(self.sim, 0, self.env.max_ticks), -5.0, 5.0)
+            masks = self.interface.masks(self.sim, 0)
         return {"obs": obs[0], "masks": masks[0], "missing": list(self.missing)}
 
 

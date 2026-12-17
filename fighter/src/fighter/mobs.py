@@ -1139,7 +1139,7 @@ class Mobs:
         pushed = env[sprint_hit[env] & applied]
         if len(pushed):
             sim.sprinting[pushed, 0] = False
-            if sim.cfg.client_model == "vanilla":
+            if sim.body.cfg.seat_vanilla(0):
                 sim.vel[pushed, 0, 0] *= C.ATTACKER_SLOWDOWN
                 sim.vel[pushed, 0, 2] *= C.ATTACKER_SLOWDOWN
         hit_env = env[applied]

@@ -16,6 +16,12 @@ fight reward of `env.py` labels its own terms. The item press, healing and hazar
 `uhc.py` adds on top are labelled here from a snapshot taken before each step, so the ledger
 explains the whole reward instead of dropping most of it into `other`. Reading is all this
 module does. No reward, action or weight changes here.
+
+the 8 techniques were too thin for UHC, where lava, water, webs, blocks, apples, the bow, the
+crossbow, towers and walls all decide rounds. `uhc_moves.MoveTracker` adds the move list of
+uhc-techniques.md for both seats (the other player's columns carry a `their_` prefix), the fighter's
+answers to the other player's moves, and the stuck, aim, cover and eating totals. Its columns follow
+the same chance, taken and landed rule and each names its decision in `uhc_moves.move_columns`.
 """
 
 from __future__ import annotations
@@ -32,6 +38,7 @@ from . import constants as C
 from . import items as I
 from .opponents import OpponentPool
 from .uhc import UHC_MAX_TICKS, UhcKitRules, uhc_sim_config
+from .uhc_moves import MoveTracker, move_columns
 from .uhc_obs import KIT_ITEMS, UHC_INTERFACE
 from .uhc_opponents import UhcLadderEnv
 from .world.kernel import BaseWorld
@@ -147,6 +154,7 @@ def column_decisions() -> dict[str, str]:
     for phase in PHASES:
         for name, note in TRACED_DECISIONS.items():
             out[f"{phase}_{name}"] = f"{note}, read over the {PHASE_NAMES[phase]} of a fight"
+    out.update(move_columns())
     return out
 
 
@@ -176,6 +184,7 @@ class FightStats:
         self.chances: dict[str, np.ndarray] = {}
         self.taken: dict[str, np.ndarray] = {}
         self.before_state: dict[str, np.ndarray] = {}
+        self.moves = MoveTracker(n)
 
     @staticmethod
     def durability(env) -> np.ndarray:
@@ -225,6 +234,7 @@ class FightStats:
         left = self.durability(env)
         self.durability_start[idx] = left[idx]
         self.durability_now[idx] = left[idx]
+        self.moves.start(env, idx)
 
     def before(self, env) -> None:
         """Count the chances this decision offered and the ones the fighter took.
@@ -296,6 +306,7 @@ class FightStats:
             "y": sim.pos[:, 0, 1].copy(),
             "pressed": pressed,
         }
+        self.moves.before(env, self.first_hit != 0)
 
     def after(self, env, ev: dict[str, np.ndarray], lost: np.ndarray, healed: np.ndarray) -> None:
         """Add this decision to the counters and the phase trace, after the step."""
@@ -360,6 +371,7 @@ class FightStats:
         self.at = np.minimum(self.at + 1, self.cap)
         self.ticks[:] = sim.ticks
         self.durability_now[:] = self.durability(env)
+        self.moves.after(env, ev)
 
     def take(self, arena: int) -> dict | None:
         """Return the numbers of the fight that just ended in 1 arena, or None if it had none."""
@@ -383,7 +395,22 @@ class FightStats:
             row[f"{phase}_decisions"] = int(len(part))
             for name, value in zip(TRACED, part.sum(axis=0)):
                 row[f"{phase}_{name}"] = round(float(value), 4)
+        row.update(self.moves.take(arena))
         return row
+
+
+class _OnceAim:
+    """`sim.aim_hits` for 1 unchanged state: the first call per reach does the work, later calls get a copy."""
+
+    def __init__(self, sim):
+        self.work = type(sim).aim_hits.__get__(sim)
+        self.seen: dict = {}
+
+    def __call__(self, reach: float = C.ATTACK_REACH) -> np.ndarray:
+        hits = self.seen.get(reach)
+        if hits is None:
+            hits = self.seen[reach] = self.work(reach)
+        return hits.copy()
 
 
 class UhcFightEnv(UhcLadderEnv):
@@ -407,6 +434,10 @@ class UhcFightEnv(UhcLadderEnv):
         limit = max(rules.limit_ticks, rules.overtime_ticks) if rules is not None else self.max_ticks
         cap = int(round(limit * self.sim.cfg.decisions_per_second / C.TICKS_PER_SECOND)) + 2
         self.stats = FightStats(self.num_envs, cap) if track else None
+        if self.stats is not None:
+            # Who placed a block, a web or a fluid is not kept by the world, so its cell changing calls are
+            # wrapped to log it. Only the tracked environment does this, a replay or a probe stays untouched.
+            self.stats.moves.attach(self.sim)
         self.fight_rows: deque = deque(maxlen=keep)
         self.rows_path = Path(rows) if rows is not None else None
         self._buffer: list[dict] = []
@@ -429,6 +460,20 @@ class UhcFightEnv(UhcLadderEnv):
         }
 
     def _before_step(self) -> None:
+        if self.stats is None:
+            self._before_step_inner()
+            return
+        # `UhcVecEnv._before_step` and the move chances both want `sim.aim_hits()` of the same state, and it is
+        # the dearest call of a decision (a ray per seat through the world). It is worked out once here and handed
+        # to both, then the class method is back in place before the simulator moves.
+        sim = self.sim
+        sim.aim_hits = _OnceAim(sim)
+        try:
+            self._before_step_inner()
+        finally:
+            del sim.aim_hits
+
+    def _before_step_inner(self) -> None:
         super()._before_step()
         self._seen = {
             "lost_seen": self._lost_seen.copy(),
@@ -576,6 +621,7 @@ def fight_env(
     scripts: bool = False,
     experts=None,
     reward=None,
+    sim_changes: dict | None = None,
 ) -> UhcFightEnv:
     """Build UHC fight arenas with labelled reward terms and, unless `track` is off, statistics.
 
@@ -598,7 +644,9 @@ def fight_env(
         pool,
         base,
         rules or UhcKitRules(),
-        uhc_sim_config(),
+        # sim_changes: how a round opens, e.g. {"spawn_min": 24, "spawn_max": 24, "face_noise_deg": 180}
+        # from uhc_opponents.SCENARIO_SETUP, so the hazard scenarios start the way the live round did
+        uhc_sim_config(**(sim_changes or {})),
         reward=reward,
         max_ticks=max_ticks,
         seed=seed,

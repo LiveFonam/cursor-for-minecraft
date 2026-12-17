@@ -193,7 +193,8 @@ def test_pearl_carries_the_thrower_motion():
     env.sim.on_ground[0, 0] = False
     env.sim.items._throw_pearl(0, 0)
     expected = I._look(0.0, 0.0) * I.PEARL_SPEED + np.array([0.2, 0.1, -0.1])
-    assert env.sim.items.pearl_vel[0, 0] == pytest.approx(expected)
+    # plus vanilla's launch spread, at most 0.0172275 a component of the unit look
+    assert env.sim.items.pearl_vel[0, 0] == pytest.approx(expected, abs=I.LAUNCH_SPREAD * I.PEARL_SPEED)
     env.close()
 
 
@@ -230,11 +231,14 @@ def test_rod_pull_starts_from_the_hook_on_the_body():
     items = env.sim.items
     items.hook_on[0, 0] = True
     items.hook_state[0, 0] = I.HOOK_ON_PLAYER
-    before = env.sim.vel[0, 1].copy()
+    before = env.sim.combat.server_vel[0, 1].copy()
+    body = env.sim.vel[0, 1].copy()
     items._use_rod(0, 0)
     gap = env.sim.pos[0, 0] - env.sim.pos[0, 1]
     gap[1] -= I.HOOK_BODY_FRACTION * C.PLAYER_HEIGHT
-    assert env.sim.vel[0, 1] - before == pytest.approx(gap * I.ROD_PULL)
+    # the pull goes to the server's copy only, the hooked client never moves (18 of 18 real reels)
+    assert env.sim.combat.server_vel[0, 1] - before == pytest.approx(gap * I.ROD_PULL)
+    assert env.sim.vel[0, 1] == pytest.approx(body)
     env.close()
 
 

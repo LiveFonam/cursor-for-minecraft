@@ -28,7 +28,9 @@ SLOTS = {"sword": C.SWORD, "axe": C.AXE, "fist": C.BOW}
 def duel(material="diamond", armor="none", weapon="sword"):
     material = material or "diamond"
     kit = Kit(armor=full_set(armor), sword=material, axe=material)
-    sim = Sim(1, SimConfig(kits=(kit,)))
+    # These recordings blocked from the fifth tick in every run (5 of 5 at each gap), so they replay with no fast
+    # raises. The physics bench's runs, where 2 of 5 blocked from the fourth tick, are in test_shield_phase below.
+    sim = Sim(1, SimConfig(kits=(kit,), shield_fast_raise=0.0))
     sim.pos[0, 0] = [0.0, 0.0, 0.0]
     sim.pos[0, 1] = [0.0, 0.0, 2.0]
     sim.yaw[0] = [0.0, 180.0]
@@ -96,6 +98,29 @@ def test_shield_raise_delay(gap, blocked):
     sim._tick(strike, first=True)
     assert (sim.events["melee_blocked"][0, 0] == 1) == blocked
     assert (lost(sim) == 0.0) == blocked
+
+
+def test_shield_phase_blocks_some_raises_one_tick_sooner():
+    """The physics bench: a hit sent 4 ticks after the raise was blocked in 2 of 5 runs, 5 ticks after in 5 of 5."""
+    runs = 2000
+    blocked = {}
+    for gap in (3, 4, 5):
+        sim = Sim(runs, SimConfig(), seed=gap)
+        sim.pos[:, 0] = [0.0, 0.0, 0.0]
+        sim.pos[:, 1] = [0.0, 0.0, 2.0]
+        sim.yaw[:] = [0.0, 180.0]
+        sim.pitch[:] = 0.0
+        guard = A.neutral_actions(sim.weapon.copy())
+        guard[:, 1, A.USE] = 1
+        for _ in range(gap):
+            sim._tick(guard, first=True)
+        strike = guard.copy()
+        strike[:, 0, A.ATTACK] = 1
+        sim._tick(strike, first=True)
+        blocked[gap] = float(sim.events["melee_blocked"][:, 0].mean())
+    assert blocked[3] == 0.0
+    assert blocked[4] == pytest.approx(C.SHIELD_FAST_RAISE_CHANCE, abs=0.04)
+    assert blocked[5] == 1.0
 
 
 @pytest.mark.parametrize("angle,blocked", sorted({(c["angle"], c["blocked"]) for c in DATA["arc"]}))
