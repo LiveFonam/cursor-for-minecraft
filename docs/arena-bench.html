@@ -1,4 +1,6 @@
+<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
 <title>Arena Bench</title>
+<meta name="claude:search" content="A benchmark page for Minecraft PvP fighters and simulators. It shows the live win rates of our best UHC and axe bots against every public bot, and the speed and physics accuracy of public PvP simulators, as vertical bar charts with hover details. It looks like an AI model leaderboard, with a switch between a fighter benchmark and simulator benchmarks.">
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -65,15 +67,31 @@ mark { background: var(--mark); color: inherit; }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 22px 20px 16px; display: grid; gap: 4px; }
 .card h2 { display: flex; align-items: center; gap: 12px; font: 500 30px/1.15 var(--serif); margin: 0; letter-spacing: -0.01em; }
 .card h2 i { width: 20px; height: 20px; flex: none; }
-.sub { color: var(--ink-3); font-size: 14px; margin: 6px 0 14px; }
-.chart { overflow-x: auto; }
-.plot { position: relative; height: 170px; display: flex; align-items: flex-end; justify-content: center; gap: 22px; padding: 0 24px; min-width: max-content;
+.sub { color: var(--ink-3); font-size: 12.5px; margin: 0; }
+.subwrap { display: flex; align-items: baseline; gap: 8px; margin: 4px 0 12px; }
+.clamp { display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }
+.clamp.open { display: block; -webkit-line-clamp: unset; }
+.more, .chipmore { flex: none; font: 500 12px var(--sans); color: var(--ours-ink); background: transparent; border: 0; padding: 0; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+.chipmore { text-decoration: none; background: var(--ours); border-radius: 6px; padding: 3px 8px; }
+.intro .more { justify-self: start; }
+.seemore { justify-self: center; font: 500 14px var(--sans); color: var(--ink); background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 10px 18px; cursor: pointer; }
+.seemore:hover { border-color: var(--ink-3); }
+#moreCharts { display: grid; gap: 22px; }
+#moreCharts[hidden] { display: none; }
+.skel { background: linear-gradient(90deg, var(--strip) 25%, var(--line) 37%, var(--strip) 63%); background-size: 400% 100%; border-radius: 6px; }
+.skel-line { height: 14px; margin: 6px 0; }
+.skel-card { height: 130px; border-radius: 12px; margin: 8px 0; }
+.skel-bars { height: 170px; display: flex; align-items: flex-end; justify-content: center; gap: 22px; margin-top: 16px; }
+.skel-bars .skel { width: 58px; border-radius: 4px 4px 0 0; }
+@media (prefers-reduced-motion: no-preference) { .skel { animation: shimmer 1.2s ease infinite; } @keyframes shimmer { 0% { background-position: 100% 50%; } 100% { background-position: 0 50%; } } }
+.chart { overflow: hidden; container-type: inline-size; --padl: clamp(56px, 15cqw, 130px); --padr: clamp(8px, 6cqw, 60px); --gap: clamp(3px, 2.4cqw, 22px); }
+.plot { position: relative; height: 170px; display: flex; align-items: flex-end; justify-content: center; gap: var(--gap); padding: 0 var(--padr) 0 var(--padl); min-width: 0;
   background-image: repeating-linear-gradient(to right, var(--grid) 0 3px, transparent 3px 7px), repeating-linear-gradient(to right, var(--grid) 0 3px, transparent 3px 7px), repeating-linear-gradient(to right, var(--grid) 0 3px, transparent 3px 7px), repeating-linear-gradient(to right, var(--grid) 0 3px, transparent 3px 7px);
   background-size: 100% 1px, 100% 1px, 100% 1px, 100% 1px;
   background-position: 0 0, 0 33.33%, 0 66.66%, 0 100%;
   background-repeat: no-repeat; }
-.col { position: relative; z-index: 1; width: 58px; height: 100%; display: flex; align-items: flex-end; justify-content: center; }
-.b { width: 58px; border-radius: 4px 4px 0 0; display: flex; justify-content: center; padding-top: 0; font: 500 14px var(--sans); font-variant-numeric: tabular-nums; position: relative; }
+.col { position: relative; z-index: 1; flex: 0 1 58px; min-width: 0; height: 100%; display: flex; align-items: flex-end; justify-content: center; }
+.b { width: 100%; border-radius: 4px 4px 0 0; display: flex; justify-content: center; padding-top: 0; font: 500 clamp(9px, 1.7cqw, 14px) var(--sans); font-variant-numeric: tabular-nums; position: relative; }
 .b span { position: absolute; top: 50%; transform: translateY(-50%); }
 .b.tiny span { position: absolute; top: auto; bottom: calc(100% + 4px); transform: none; color: var(--ink) !important; }
 .b.ours { background: var(--ours); color: var(--ours-ink); }
@@ -84,13 +102,13 @@ mark { background: var(--mark); color: inherit; }
 .refline { position: absolute; left: 0; right: 0; z-index: 2; border-top: 2px dashed var(--real); pointer-events: none; }
 .refline em { position: absolute; right: 4px; bottom: 3px; font: 600 11px var(--sans); font-style: normal; color: var(--real); background: var(--card); padding: 0 4px; border-radius: 3px; }
 .intro { display: grid; gap: 6px; }
-.lead { font: 500 26px/1.2 var(--serif); margin: 0; letter-spacing: -0.01em; text-wrap: balance; }
+.lead { font: 500 20px/1.25 var(--serif); margin: 0; letter-spacing: -0.01em; text-wrap: balance; }
 .carousel { position: relative; display: grid; gap: 10px; }
 .viewport { overflow: hidden; border-radius: 12px; }
 .track { display: flex; }
 .slide { flex: 0 0 100%; min-width: 0; padding: 0 2px; }
-.slide .simcard { min-height: 220px; }
-.carousel .nav { position: absolute; top: 96px; width: 34px; height: 34px; border-radius: 50%; border: 1px solid var(--line); background: var(--card); color: var(--ink); font: 500 22px/1 var(--sans); cursor: pointer; z-index: 3; box-shadow: 0 2px 8px rgba(0,0,0,0.08); }
+.slide .simcard { min-height: 150px; padding: 12px 16px; gap: 6px; }
+.carousel .nav { position: absolute; top: 58px; width: 34px; height: 34px; border-radius: 50%; border: 1px solid var(--line); background: var(--card); color: var(--ink); font: 500 22px/1 var(--sans); cursor: pointer; z-index: 3; box-shadow: 0 2px 8px rgba(0,0,0,0.08); }
 .carousel .prev { left: -12px; }
 .carousel .next { right: -12px; }
 .carousel .nav:focus-visible, .dots button:focus-visible { outline: 2px solid var(--ours-ink); outline-offset: 2px; }
@@ -98,6 +116,10 @@ mark { background: var(--mark); color: inherit; }
 .dots button { width: 8px; height: 8px; border-radius: 50%; border: 0; background: var(--grid); cursor: pointer; padding: 0; }
 .dots button[aria-current="true"] { background: var(--ours-ink); width: 22px; border-radius: 99px; }
 @media (prefers-reduced-motion: no-preference) { .track { transition: transform 0.6s ease; } }
+.dense .col, .dense .name { flex-basis: 34px; }
+.dense .plot, .dense .names { --gap: clamp(2px, 1.1cqw, 9px); }
+.dense .b { font-size: clamp(8px, 1.3cqw, 11px); }
+.dense .name .lbl { font-size: clamp(9px, 1.4cqw, 11.5px); }
 .simgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 12px; }
 @media (max-width: 520px) { .simgrid { grid-template-columns: 1fr; } }
 .simcard { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; display: grid; gap: 8px; align-content: start; }
@@ -106,17 +128,17 @@ mark { background: var(--mark); color: inherit; }
 .simhead svg { width: 16px; height: 16px; }
 .simhead b { font: 500 22px/1.1 var(--serif); }
 .tag { font: 600 11px var(--sans); text-transform: uppercase; letter-spacing: 0.08em; background: var(--ours-ink); color: var(--card); border-radius: 99px; padding: 2px 8px; }
-.simcard p { margin: 0; color: var(--ink-2); font-size: 13.5px; }
+.simcard p { margin: 0; color: var(--ink-2); font-size: 12.5px; }
 .feats { display: flex; flex-wrap: wrap; gap: 6px; }
 .feats span { font: 500 12px var(--sans); background: var(--strip); color: var(--ink); border-radius: 6px; padding: 3px 8px; }
 .runs { font-size: 12px; color: var(--ink-3); }
 .legendbar { display: flex; gap: 18px; flex-wrap: wrap; font-size: 13px; color: var(--ink-2); padding: 4px 2px; }
 .legendbar span { display: inline-flex; gap: 8px; align-items: center; }
 .legendbar i { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
-.names { display: flex; justify-content: center; gap: 22px; padding: 8px 24px 0; min-width: max-content; height: 150px; }
-.name { width: 58px; position: relative; display: flex; flex-direction: column; align-items: center; }
+.names { display: flex; justify-content: center; gap: var(--gap); padding: 8px var(--padr) 0 var(--padl); min-width: 0; height: 195px; }
+.name { flex: 0 1 58px; min-width: 0; position: relative; display: flex; flex-direction: column; align-items: center; }
 .name svg { width: 15px; height: 15px; flex: none; }
-.name .lbl { position: absolute; top: 24px; right: 50%; transform-origin: top right; transform: rotate(-50deg); white-space: nowrap; font: 500 12.5px/1.2 var(--sans); color: var(--ink); }
+.name .lbl { position: absolute; top: 24px; right: 50%; transform-origin: top right; transform: rotate(-50deg); white-space: nowrap; font: 500 clamp(10px, 1.6cqw, 12.5px)/1.2 var(--sans); color: var(--ink); }
 .foot { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; color: var(--ink-3); font-size: 12px; margin-top: 8px; }
 .keys { display: flex; gap: 14px; flex-wrap: wrap; }
 .keys span { display: inline-flex; gap: 6px; align-items: center; }
@@ -142,12 +164,12 @@ mark { background: var(--mark); color: inherit; }
       <p data-edit="date">Minecraft PvP fighters and simulators &middot; Java 1.21.11</p>
     </div>
     <div class="seg" role="group" aria-label="View">
-      <button type="button" id="vF" aria-pressed="true">Fighter Comparison</button>
       <button type="button" id="vS" aria-pressed="false">Simulator Benchmarks</button>
+      <button type="button" id="vF" aria-pressed="true">Fighter Comparison</button>
     </div>
   </div>
   <div id="cards" class="wrap" style="padding:0;max-width:none"></div>
-  <p class="note" data-edit="method">Simulated cells are 125 rounds each on a flat arena with the tier test UHC kit. A round that runs out of time counts as a non-win. Physics values come from the real PaperMC 1.21.11 server driven by mineflayer clients. Speeds are not like for like and were taken while 7 training jobs shared the CPU.</p>
+  <p class="note" data-edit="method">Fighter results are decided win rates on real servers: wins out of wins plus losses, with timeouts left out, 40 rounds a row unless the bar says otherwise. Every live row records how often our bot's decisions were delayed by PC load, and a row above 2% is rerun. Physics values come from the real Paper 1.21.11 server driven by mineflayer clients. Speeds are not like for like and were taken while 7 training jobs shared the CPU.</p>
   <div class="row"><button class="btn" id="copyEdits" type="button">Copy my edits</button></div>
 </div>
 <div id="tip" hidden></div>
@@ -171,128 +193,85 @@ mark { background: var(--mark); color: inherit; }
   };
   const VIEWS = {
     fighters: [
-      { title: "UHC Win Rate", sq: "#8b5cf6", sub: "Mean win rate over 8 scripted opponents in our simulator, 3 golden apples, from the earliest to the newest versions &middot; Higher is better", max: 100, fmt: v => v.toFixed(1),
+      { id: "pub-uhc", title: "UHC: Our Best Bot vs Every Public Bot", sq: "#8b5cf6", sub: "Each bar is one public bot from GitHub. The value is the best decided win rate any of our UHC bots reached against it on a real server, 40 rounds a row. Hover a bar for which of our bots it was and the score &middot; Higher is better, the dashed line is 50%", max: 100, ref: 50, refLabel: "50%, beats it", fmt: v => v.toFixed(1) + "%",
         bars: [
-          ["G93-X4 + research wall", 91.8, "ours", "ours", "the best so far: archer 95.2, lava pourer 90.4, tower archers 81.6 and 80.0, regular fighters 94 to 100"],
-          ["UHC-G93-X4", 90.6, "ours", "ours", "run 93 at 4M steps, trained on the hazard opponents, 5 of 8 at the 90% bar"],
-          ["UHC-G91-X2", 86.0, "alt", "ours", "the bot in the /supertest gauntlet, 4 of 8 at the bar, archer 64.8"],
-          ["UHC-G81-X6 (mid)", 83.4, "alt", "ours", "run 81 at 6M steps, archer 46.4 with 43% timeouts"],
-          ["h94 at 4M (newest)", 82.8, "alt", "ours", "trained on with 3 apples and the wall, got worse on the lava pourer (55.2) and the archer (69.6), not used"],
-          ["UHC-G81-X1 (early)", 59.4, "other", "ours", "run 81 at 1M steps, never beats the archer (all 125 rounds time out)"]
-        ], keys: [["ours", "best"], ["alt", "mid and newest"], ["other", "early"]] },
-      { title: "Axe Bots", sq: "#14b8a6", sub: "Wins against SynthSarcasm, the public neural PvP bot, on the real server, 40 rounds each, axe kit &middot; Higher is better", max: 60, fmt: v => v.toFixed(1) + "%",
+          ["mineflayer-pvp (sweat)", 100, "ours", "bot", "G93-X4 won 40, lost 0"],
+          ["Dominance (hard)", 87.5, "ours", "bot", "fAW won 35, lost 5"],
+          ["Dominance (machine)", 52.5, "ours", "bot", "fAW won 21, lost 19"],
+          ["mineflayer-pvp (custom)", 45.0, "other", "bot", "G93-X4 won 18, lost 22"],
+          ["VexBot", 27.5, "other", "bot", "G93-X4 won 11, lost 29"],
+          ["PvP Bot", 23.1, "other", "bot", "our rules build won 6, lost 20, 14 timeouts. It wins with full charge jump crits behind its shield"]
+        ], keys: [["ours", "beaten"], ["other", "not beaten yet"]] },
+      { id: "pub-axe", title: "Axe: Our Best Bot vs Every Public Bot", sq: "#14b8a6", sub: "Each bar is one public bot from GitHub, axe kit. The value is the best decided win rate any of our axe bots reached against it on a real server, 40 rounds a row. Hover a bar for which of our bots it was and the score &middot; Higher is better, the dashed line is 50%", max: 100, ref: 50, refLabel: "50%, beats it", fmt: v => v.toFixed(1) + "%",
         bars: [
-          ["AXE-V53 (best single bench)", 47.5, "ours", "ours", "19 won, 20 lost, 1 drawn of 40. One bench only, a lucky draw is possible"],
-          ["AXE-V22 (the reference)", 39.4, "ours", "ours", "63 won of 160 over 4 benches (18, 16, 15, 14 of 40), the version every other one is measured against"],
-          ["AXE-V49 (mid)", 37.5, "alt", "ours", "15 won, 23 lost, 2 drawn of 40"],
-          ["AXE-V29 (weak)", 27.5, "other", "ours", "11 won, 28 lost, 1 drawn of 40"],
-          ["AXE-V20 (worst)", 25.0, "other", "ours", "10 won, 28 lost, 2 drawn of 40"]
-        ], keys: [["ours", "best"], ["alt", "mid"], ["other", "weak"]] },
-      { title: "Archer", sq: "#f59e0b", sub: "Win rate against a bot that keeps its distance and shoots &middot; Higher is better", max: 100, fmt: v => v.toFixed(1),
-        bars: [
-          ["G93-X4 + wall, 3 apples", 95.2, "ours", "ours", "won 119, lost 0, timed out 6"],
-          ["G91-X2, 10 apples", 96.8, "alt", "ours", "won 121, lost 4"],
-          ["G93-X4, 10 apples", 94.4, "alt", "ours", "won 118, lost 1, timed out 6"],
-          ["G93-X4, 3 apples", 87.2, "ours", "ours", "won 109, lost 3, timed out 13"],
-          ["G91-X2, 3 apples", 64.8, "ours", "ours", "won 81, lost 29, timed out 14"]
-        ] },
-      { title: "Hazards", sq: "#ef4444", sub: "Win rate against players who pillar, shoot down and pour lava from above &middot; 3 apples &middot; Higher is better", max: 100, fmt: v => v.toFixed(1),
-        bars: [
-          ["G93-X4 vs lava pourer", 90.4, "ours", "ours", "won 113, lost 3, timed out 9"],
-          ["G91-X2 vs tower archer", 82.4, "other", "ours", "won 103, lost 3, timed out 19"],
-          ["G93-X4 vs tower archer", 80.0, "ours", "ours", "won 100, lost 1, timed out 24"],
-          ["G93-X4 vs far tower archer", 80.0, "ours", "ours", "won 100, lost 3, timed out 22"],
-          ["G91-X2 vs lava pourer", 79.2, "other", "ours", "won 99, lost 7, timed out 19"],
-          ["G91-X2 vs far tower archer", 76.0, "other", "ours", "won 95, lost 11, timed out 19"]
-        ], keys: [["ours", "UHC-G93-X4, trained on hazards"], ["other", "UHC-G91-X2, the live bot"]] },
-      { title: "Live Arena", sq: "#22c55e", sub: "Wins against the real mineflayer-pvp bot on the real PaperMC server, by bridge version &middot; Higher is better", max: 100, fmt: v => v.toFixed(0) + "%",
-        bars: [
-          ["Both fixes", 100, "ours", "real", "3 of 3, real hotbar, items in reach"],
-          ["Eat fix only", 100, "other", "real", "21 of 21, but axe and sword swapped, apples as crossbow, planks as bow"],
-          ["Before the fixes", 4.8, "other", "real", "1 of 21, eating raised the shield instead"]
-        ] },
-      { title: "Wall Cover Experiment", sq: "#0ea5e9", sub: "Win rate against the archer when the bot walls up to heal &middot; UHC-G93-X4, 3 apples &middot; Higher is better", max: 100, fmt: v => v.toFixed(1),
-        bars: [
-          ["Research wall", 95.2, "ours", "ours", "won 119, lost 0, timed out 6. A 1 wide, 2 high column from 8 or more blocks, never against someone 2+ blocks higher, built from 34 tutorial and guide sources"],
-          ["No wall", 87.2, "alt", "ours", "won 109, lost 3, timed out 13"],
-          ["1 wide from 5 blocks", 83.2, "other", "ours", "won 104, lost 8, timed out 13"],
-          ["2 wide from 5 blocks", 83.2, "other", "ours", "won 104, lost 10, timed out 11"],
-          ["3 wide from 5 blocks", 73.6, "other", "ours", "won 92, lost 27, timed out 6"]
-        ], keys: [["ours", "the wall good players use"], ["alt", "no wall"], ["other", "first attempts"]] }
+          ["mineflayer-pvp", 100, "ours", "bot", "G70 won 40, lost 0"],
+          ["mineflayer-pvp (sweat)", 92.5, "ours", "bot", "G70 won 37, lost 3"],
+          ["mineflayer-pvp (custom)", 90.0, "ours", "bot", "G70 won 36, lost 4"],
+          ["VexBot", 60.0, "ours", "bot", "G70 won 24, lost 16"],
+          ["Dominance (hard)", 41.9, "other", "bot", "ra2 won 13, lost 18, 9 timeouts. The evolution loop's newest bots pass 50% against our copy of it in the simulator"],
+          ["SynthSarcasm", 39.4, "other", "bot", "V22 won 63 of 160 rounds over 4 benches"],
+          ["Dominance (machine)", 38.5, "other", "bot", "pbt08m13 won 15, lost 24"]
+        ], keys: [["ours", "beaten"], ["other", "not beaten yet"]] }
     ],
     sims: [
-      { title: "Physics Fidelity", sq: "#8b5cf6", sub: "Average accuracy against the real Minecraft value over 21 measured situations (movement, knockback, damage, crits, shields, bow), 100% means every number matches &middot; Higher is better", max: 100, fmt: v => v.toFixed(1) + "%", fidelity: true },
+      { title: "Physics Fidelity", sq: "#8b5cf6", sub: "Average accuracy against the real Minecraft value over the measured situations each simulator could run (21 in all: movement, knockback, damage, crits, shields, bow), only simulators that ran 10 or more, 100% means every number matches &middot; Higher is better", max: 100, fmt: v => v.toFixed(1) + "%", fidelity: true },
+      { title: "Speed on One CPU Thread", sq: "#0ea5e9", sub: "Arena ticks per second on one CPU thread, every simulator measured on the same PC (Intel i5-13500H), measured directly on 1 thread where we have it, otherwise its total divided by the threads it used. GPU simulators are in the chart below &middot; Higher is better", max: 4e6, perThread: true, fmt: v => v >= 1e6 ? (v / 1e6).toFixed(2) + "M" : Math.round(v / 1e3) + "k" },
+      { title: "Simulation Speed", sq: "#eab308", sub: "Total arena ticks per second as each simulator was benchmarked on this PC. Bars are to scale, so the slowest simulators are too short to see and carry their number on top. Hover a bar for its threads or GPU and what its tick includes &middot; Higher is better", max: 8e7, speed: true, fmt: v => v >= 1e6 ? (v / 1e6).toFixed(1) + "M" : v >= 1e3 ? Math.round(v / 1e3) + "k" : String(Math.round(v)) },
       { title: "Sprint Hit Knockback", sq: "#ef4444", sub: "How far a player flies in the 10 ticks after a sprint hit, blocks &middot; Closest to the real bar is best", unit: "blocks", key: "s_travel", fmt: v => v.toFixed(2) },
-      { title: "Normal Hit Knockback", sq: "#f97316", sub: "How far a player flies in the 10 ticks after a normal hit, blocks &middot; Closest to the real bar is best", unit: "blocks", key: "n_travel", fmt: v => v.toFixed(2) },
-      { title: "Hitter Speed After a Sprint Hit", sq: "#0ea5e9", sub: "How fast the attacker keeps moving right after landing a sprint hit, blocks a tick &middot; Closest to the real bar is best", unit: "blocks a tick", key: "a_after", fmt: v => v.toFixed(3) },
+      { title: "Normal Hit Knockback", sq: "#f97316", sub: "How far a player flies in the 10 ticks after a normal hit, blocks. Real hits land 0 to 2 ticks after the swing, which explains our gap: measured from the moment knockback lands, ours matches to 0.0000 &middot; Closest to the real bar is best", unit: "blocks", key: "n_travel", fmt: v => v.toFixed(2) },
+      { title: "Hitter Speed After a Sprint Hit", sq: "#0ea5e9", sub: "How fast the attacker keeps moving right after landing a sprint hit, blocks a tick, measured with the real Minecraft game, which slows itself to 0.6 &middot; Closest to the real bar is best", unit: "blocks a tick", key: "a_after", fmt: v => v.toFixed(3) },
       { title: "Second Hit With Sprint Held", sq: "#eab308", sub: "Knockback of the next hit when the sprint key stays held, blocks a tick (the real server gives a plain hit) &middot; Closest to the real bar is best", unit: "blocks a tick", key: "second_kb", fmt: v => v.toFixed(2) },
       { title: "Crit Timing", sq: "#22c55e", sub: "Damage of a swing on the very first falling tick, health (the real server gives no crit yet) &middot; Closest to the real bar is best", unit: "health", key: "dmg_crit", fmt: v => v.toFixed(1) },
       { title: "Sprint Jump Distance", sq: "#a855f7", sub: "Distance covered in 2 s of sprint jumping, blocks &middot; Closest to the real bar is best", unit: "blocks", key: "sprint_jump_40", fmt: v => v.toFixed(2) },
       { title: "Jump Height", sq: "#14b8a6", sub: "Highest point of a sprint jump, blocks &middot; Closest to the real bar is best", unit: "blocks", key: "apex", fmt: v => v.toFixed(3) },
-      { title: "Shield Raise Delay", sq: "#64748b", sub: "Ticks from pressing use until the shield blocks a hit &middot; Closest to the real bar is best", unit: "ticks", key: "shield_raise", fmt: v => v.toFixed(1) },
+      { title: "Shield Raise Delay", sq: "#64748b", sub: "Ticks from pressing use until the shield blocks a hit, averaged (the real server gives 4 or 5 depending on timing, ours now draws the same split) &middot; Closest to the real bar is best", unit: "ticks", key: "shield_raise", fmt: v => v.toFixed(1) },
       { title: "Axe Shield Disable", sq: "#78716c", sub: "How long an axe hit keeps a shield down, ticks &middot; Closest to the real bar is best", unit: "ticks", key: "shield_disable", fmt: v => v.toFixed(0) },
-      { title: "Bow Launch Speed", sq: "#db2777", sub: "Arrow speed leaving a fully drawn bow, blocks a tick &middot; Closest to the real bar is best", unit: "blocks a tick", key: "bow", fmt: v => v.toFixed(3) },
-      { title: "Simulation Speed", sq: "#eab308", sub: "Arena ticks per second, log scale, not like for like (see the note under each bar) &middot; Higher is better", log: true, max: 1e8, fmt: v => v >= 1e6 ? (v / 1e6).toFixed(1) + "M" : v >= 1e3 ? Math.round(v / 1e3) + "k" : String(v),
-        bars: [
-          ["MCSim", 69960000, "orange", "mcsim", "262,144 arenas on the RTX 4050 GPU"],
-          ["rl-minecraft-ai", 744000, "other", "rust", "16,384 arenas, CPU"],
-          ["Our UHC sim", 500000, "ours", "ours", "4,096 arenas, physics step only, CPU"],
-          ["Our axe PvP sim", 22751, "ours", "ours", "1,024 arenas, inputs included, CPU"],
-          ["Real Minecraft", 20, "real", "real", "a real server runs 20 ticks a second"]
-        ] }
+      { title: "Bow Launch Speed", sq: "#db2777", sub: "Arrow speed leaving a fully drawn bow, blocks a tick (each real shot has a little random spread, ours is the mean of 400 shots) &middot; Closest to the real bar is best", unit: "blocks a tick", key: "bow", fmt: v => v.toFixed(3) }
     ]
   };
-  // what each simulator models, from its own code and docs
-  const SIMCARDS = [
-    { name: "Our UHC sim", ours: true, icon: "ours", about: "The full UHC fight in a block world. Both players, every item in the kit, and the world they change during the fight.",
-      feats: ["Movement, sprint and jump", "Knockback and sprint hits", "Crits", "Sword", "Axe and shield disable", "Shield", "Bow and arrows", "Crossbow", "Armour and Protection", "Golden apples", "Lava, flowing and burning", "Water, flowing", "Fire", "Cobwebs", "Block placing", "Block breaking with tools", "Falling sand and gravel", "Fall damage", "Terrain: hills, forest, rivers, caves, pools", "Ender pearls", "Fishing rod", "Buckets: pour and scoop"],
-      runs: "Python and NumPy with a C block world, CPU" },
-    { name: "Our axe PvP sim", ours: true, icon: "ours", about: "The 1v1 axe and shield duel, built for the axe technique: shield timing, axe disables, crits and spacing.",
-      feats: ["Movement, sprint and jump", "Knockback and sprint hits", "Crits", "Axe and shield disable", "Sword", "Shield", "Bow and arrows", "Crossbow", "Armour tiers", "Random kits", "Weapons to pick up", "Arena pillars and slabs"],
-      runs: "Python and NumPy, CPU" },
-    { name: "MCSim", ours: false, icon: "mcsim", about: "A public 1v1 PvP simulator that runs thousands of arenas at once on the graphics card.",
-      feats: ["Movement, sprint and jump", "Knockback and sprint hits", "Crits", "Sword", "Axe and shield disable", "Shield", "Bow and arrows", "Armour and Protection", "Flat arena with walls"],
-      runs: "CUDA, GPU" },
-    { name: "rl-minecraft-ai", ours: false, icon: "rust", about: "A public Rust simulator with its own PPO training, described by its author as vanilla shaped, not exact.",
-      feats: ["Movement, sprint and jump", "Knockback", "Sword", "Axe", "Shield", "Bow", "UHC kit", "Blocks", "Fluids"],
-      runs: "Rust, CPU" }
-  ];
-  // measured values (tools/physics-bench/results), real = PaperMC 1.21.11 with mineflayer clients
-  const SIMS = [
-    ["Real Minecraft", "real", "real", "the true value, PaperMC 1.21.11 server"],
-    ["Our UHC sim (live bot client)", "ours", "ours", "our UHC simulator with the mineflayer client model"],
-    ["Our UHC sim (training default)", "ours", "ours", "our UHC simulator with the vanilla client model training uses"],
-    ["MCSim", "orange", "mcsim", "NotFabii/MCSim, CUDA"],
-    ["rl-minecraft-ai", "other", "rust", "therohero/rl-minecraft-ai, Rust"]
-  ];
-  const VALUES = {
-    walk_40: [8.3748, 8.3748, 8.3748, 8.3748, 8.5457], sprint_40: [10.8872, 10.8872, 10.8872, 10.8872, 11.1094],
-    sprint_jump_40: [12.7708, 12.7708, 12.7708, 12.7708, 15.3144], apex: [1.2522, 1.2522, 1.2522, 1.2522, 0.8322],
-    stop: [0.3326, 0.3326, 0.3326, 0.3326, 0.3444], n_kb: [0.4, 0.4, 0.4, 0.4, 0.4], n_travel: [1.8193, 1.6855, 1.7882, 1.7882, 2.6452],
-    s_kb: [0.7, 0.7, 0.7, 0.7, 0.9], s_travel: [2.9737, 2.9497, 3.1294, 3.1294, 6.1058], a_after: [0.2806, 0.2806, 0.2193, 0.0919, 0.1938],
-    second_kb: [0.4, 0.4, 0.4, 0.7111, 0.9], dmg_full: [7, 7, 7, 7, 7], dmg_half: [2.9142, 2.9142, 2.9142, 2.9142, 2.9142],
-    dmg_quarter: [1.8391, 1.839, 1.839, 1.8391, 1.8391], dmg_armor: [1.89, 1.89, 1.89, 1.89, 1.89], dmg_prot: [0.6804, 0.6804, 0.6804, 0.6804, 0.6804],
-    dmg_axe: [9, 9, 9, 9, 9], dmg_crit: [7, 7, 7, 10.5, 10.5], shield_raise: [4.6, 5, 5, 4, 4], shield_disable: [100, 100, 100, 105, 104],
-    bow: [3.0219, 2.9538, 2.9538, 3.0, 3.0]
-  };
-  function accuracy(i) {
-    const parts = Object.values(VALUES).map(v => Math.max(0, 1 - Math.abs(v[i] - v[0]) / Math.abs(v[0])));
-    return 100 * parts.reduce((a, b) => a + b, 0) / parts.length;
+  // generated from the physics bench results and sim-cards.json
+  const SIMCARDS = [{"name": "Our UHC sim", "ours": true, "icon": "ours", "about": "The full UHC fight in a block world. Both players, every item in the kit, and the world they change during the fight.", "feats": ["Movement, sprint and jump", "Knockback and sprint hits", "Crits", "Sword", "Axe and shield disable", "Shield", "Bow and arrows", "Crossbow", "Armour and Protection", "Golden apples", "Lava, flowing and burning", "Water, flowing", "Fire", "Cobwebs", "Block placing", "Block breaking with tools", "Falling sand and gravel", "Fall damage", "Terrain: hills, forest, rivers, caves, pools", "Ender pearls", "Fishing rod", "Buckets: pour and scoop"], "runs": "Python (NumPy), CPU, one process", "measured": true}, {"name": "Our axe PvP sim", "ours": true, "icon": "ours", "about": "The 1v1 axe and shield duel, built for the axe technique: shield timing, axe disables, crits and spacing.", "feats": ["movement", "knockback", "sprint hits", "crits", "damage", "armour", "shield", "axe disable", "bow", "crossbow", "blocks", "lava", "water", "cobwebs", "terrain", "golden apples", "pearls", "rods"], "runs": "Python (NumPy), CPU, one process", "measured": true}, {"name": "mcsim", "ours": false, "icon": "mcsim", "about": "GPU resident 1v1 sword and axe PvP simulator audited against Minecraft 26.4 bytecode.", "feats": ["movement", "knockback", "sprint hits", "crits", "damage", "armour", "shield", "axe disable", "bow"], "runs": "CUDA C++ (C API, Python bindings), NVIDIA GPU (built for sm_89, RTX 4050 here)", "measured": true}, {"name": "rl-minecraft-ai", "ours": false, "icon": "rust", "about": "Headless Rust PvP sim with a PPO trainer, a live azalea bot and a Fabric mod, three kits.", "feats": ["movement", "knockback", "sprint hits", "crits", "damage", "armour", "shield", "axe disable", "bow"], "runs": "Rust, CPU (rayon threads)", "measured": true}, {"name": "mc-pvp-sword26", "ours": false, "icon": "bot", "about": "Lockstep client and server kernel of a flat court diamond sword duel for Java 26.3, validated fight by fight against stock clients.", "feats": ["movement", "knockback", "sprint hits", "crits", "damage", "armour", "client prediction", "entity tracker transport", "ping delay"], "runs": "Java, CPU, one JVM thread per duel", "measured": true}, {"name": "mc-pvp-bowduels", "ours": false, "icon": "bot", "about": "Batched approximate 1.8.9 bow duel arena with arrows, pearls, cover boxes and a fixed punch, used for a self-play bow league.", "feats": ["movement", "knockback", "sprint hits", "bow", "pearls", "terrain", "blocks"], "runs": "Python (NumPy) plus a Rust geometry library, CPU (AVX2 for the Rust part)", "measured": true}, {"name": "mc-knockback-sim", "ours": false, "icon": "bot", "about": "A small Java Swing toy that draws the arc of one 1.8 style knockback hit.", "feats": ["knockback"], "runs": "Java, CPU, one thread", "measured": true}, {"name": "cubefight", "ours": false, "icon": "rust", "about": "A 1.8.9 movement and melee sim with voxel block collision, a half-server packet model and per-tick tests against recordings from a real 1.8.9 client.", "feats": ["movement", "knockback", "sprint hits", "blocks", "terrain", "hurt immunity", "1.8.9 rules"], "runs": "Rust, CPU, single core (no batching)", "measured": true}, {"name": "judas", "ours": false, "icon": "mcsim", "about": "A Minecraft 1.8.9 boxing simulator (Speed II, sword, no damage, first to N hits) with a Python oracle and a CUDA kernel for PPO self play training.", "feats": ["movement", "knockback", "sprint hits", "player push (entity collision)", "reach raycast with 0.1 hitbox border", "20 tick hurt invulnerability", "Speed II potion switch", "arena walls", "aim humanization limits (cps, turn speed, action delay, aim smoothing)", "custom knockback multipliers"], "runs": "Python (sim_ref reference simulator) and CUDA C++ (sim/csrc kernel built as a PyTorch extension), NVIDIA GPU through CUDA PyTorch, CPU fallback in pure Python (sim_ref and sim.ref_backend)", "measured": true}, {"name": "mc-combat", "ours": false, "icon": "bot", "about": "A web damage calculator for 1.9+ melee hits, armour, Protection and potion effects, with graphs and a hit-by-hit health table.", "feats": ["damage", "armour", "crits", "Sharpness", "Strength and Weakness", "Resistance", "Protection, Blast, Fire, Projectile Protection and Feather Falling", "fall, explosion, fire and magic damage formulas", "1.8 armour formula option"], "runs": "TypeScript (React and Redux web app), CPU, single Node thread (built for the browser)", "measured": true}, {"name": "minecraft-rl", "ours": false, "icon": "rust", "about": "A headless C++ sword duel sim with separate client and server copies of each player and a packet and ping model, made for PPO self-play.", "feats": ["movement", "knockback", "sprint hits", "crits", "damage", "armour", "client and server split with packet delay model", "hunger and natural regen", "durability", "fall damage", "player push", "walled round arena"], "runs": "C++17 (sim), PPO trainer on LibTorch, CPU for the sim (worker thread pool), GPU only for the LibTorch learner", "measured": true}, {"name": "netherite-multiplayer", "ours": false, "icon": "mcsim", "about": "A batched C/CUDA two player 1.11.2 PvP kernel on a flat 32 by 32 arena, with a fixed iron sword, axe, shield and iron armour loadout, made for self-play RL and transfer to real 1.11.2 clients.", "feats": ["movement", "knockback", "sprint hits", "damage", "armour", "shield", "axe disable", "attack cooldown", "durability", "player push", "arena edge clamp"], "runs": "C and CUDA (one shared header), Python ctypes wrapper and PyTorch trainer, CPU (OpenMP) and NVIDIA GPU (CUDA), bitwise parity between them is a repo gate", "measured": true}, {"name": "pvp-bot-colab", "ours": false, "icon": "bot", "about": "Vectorised 1.21.11 duel sim for PPO self-play whose stock kit is a netherite Money SMP loadout with diamond Protection IV armour, shields, potions and cobwebs.", "feats": ["movement", "knockback", "sprint hits", "crits", "damage", "armour", "shield", "axe disable", "cobwebs", "golden apples", "splash potions", "status effects"], "runs": "Python (NumPy), CPU, one process (the step is elementwise NumPy)", "measured": true}, {"name": "pvp-trainer", "ours": false, "icon": "bot", "about": "A 3D browser and desktop PvP practice game with tier bots whose deterministic 20 tick game logic mirrors vanilla Player and LivingEntity code.", "feats": ["movement", "knockback", "sprint hits", "crits", "damage", "armour", "shield", "axe disable", "bow", "crossbow", "blocks", "lava", "water", "cobwebs", "terrain", "golden apples", "pearls", "totems", "splash potions", "end crystals and respawn anchors", "mace and wind charges", "elytra", "spear", "TNT minecarts", "hunger and saturation", "fire and fall damage", "1.8 combat kit", "server-side sprint flag (sprint reset rule)", "tier bots (BotBrain)"], "runs": "TypeScript (Three.js renderer, Electron shell, Node LAN server), CPU, single Node thread", "measured": true}, {"name": "pvpbotrl", "ours": false, "icon": "rust", "about": "A deterministic virtual-time 1v1 sword duel with separate client, server and packet models, ported from the 26.1.2 source and checked against Paper captures.", "feats": ["movement", "knockback", "sprint hits", "crits", "damage", "armour", "fall damage", "attack charge", "hurt immunity", "client/server packet timing", "ping model", "sweep flag"], "runs": "Rust, CPU (rayon Batch)", "measured": true}, {"name": "rl-mc-pvp-bot", "ours": false, "icon": "bot", "about": "Vectorised Minecraft 1.8 sword duel sim validated against PaperSpigot 1.8.8, the training ground of a screen reading 1.8.9 bot.", "feats": ["movement", "knockback", "sprint hits", "crits", "damage", "armour", "player push", "1.8 hurt window", "observation delay"], "runs": "Python (NumPy), CPU, one process (elementwise NumPy)", "measured": true}, {"name": "CraftGround", "ours": false, "icon": "bot", "about": "Gymnasium environment that runs a modded real Minecraft client (1.21 by default, also 1.11.2, 1.16.5, 26.2, 26.3) at up to about 300 TPS.", "feats": ["real game (all vanilla mechanics of its version)", "single agent, no PvP setup"], "runs": "Python, Java (Fabric mod), C++, a real Minecraft client: CPU plus OpenGL or Vulkan rendering (Xvfb on headless Linux), optional CUDA zero copy frames", "measured": false}, {"name": "MineRL", "ours": false, "icon": "bot", "about": "Gym environments over a real Minecraft 1.16.5 client (0.4.x used Malmo on 1.11.2), single agent, for navigation and tree chopping style tasks.", "feats": ["real game (all vanilla mechanics of its version)", "single agent, no PvP setup"], "runs": "Python, Java (MCP Reborn), a real Minecraft client: JDK 8, OpenGL rendering (Xvfb on Linux), about 4 GB RAM", "measured": false}, {"name": "MineDojo", "ours": false, "icon": "bot", "about": "Open ended Minecraft 1.11.2 benchmark with thousands of tasks, combat only against mobs, single agent.", "feats": ["real game (all vanilla mechanics of its version)", "single agent, mob combat only"], "runs": "Python, Java (Malmo based), a real Minecraft client: JDK 8, OpenGL rendering (Xvfb on Linux), several GB RAM", "measured": false}, {"name": "MineCombat", "ours": false, "icon": "bot", "about": "Curriculum RL against mobs (a zombie arena first, the Ender Dragon as the goal) from 128 by 128 pixels, not PvP.", "feats": ["real game (all vanilla mechanics of its version)", "mob combat only"], "runs": "Python (MineStudio, VPT), a real Minecraft client through MineStudio (JDK 8, rendering), GPU for the VPT policy (6.3 GiB peak in its PPO smoke test)", "measured": false}, {"name": "Craftium", "ours": false, "icon": "bot", "about": "Minecraft like single and multi agent RL environments on the Luanti (Minetest) engine, so not Minecraft physics.", "feats": ["Luanti physics, not Minecraft", "multi agent self play (PettingZoo)"], "runs": "C++ (Luanti engine), Lua, Python, CPU plus OpenGL rendering (Mesa, SDL2)", "measured": false}, {"name": "purplegummy-pvp-rl", "ours": false, "icon": "bot", "about": "PPO bot trained inside a real Paper 26.2 server whose plugin freezes the world and steps 10 arenas 2 ticks at a time for Python.", "feats": ["real game (all vanilla mechanics of its version)", "server side fake players", "axe", "bow", "golden apples", "lava", "water", "rods", "wind charges"], "runs": "Python, Java (Paper plugin), a real Paper 26.2 server, CPU only", "measured": false}, {"name": "synthsarcasm-pvp-nn", "ours": false, "icon": "bot", "about": "26M parameter self-play PPO network trained on real Minecraft 26.3 servers stepped tick by tick in lockstep with Python.", "feats": ["real game (all vanilla mechanics of its version)", "sword", "axe", "shield", "bow", "armour", "golden apples", "lava", "potions", "rods", "blocks", "terrain", "ping model"], "runs": "Python (PyTorch), Java (Fabric mod pvpmost, Carpet), real Fabric 26.3 servers, CPU, MPS or CUDA for the network", "measured": false}, {"name": "Minecraft-PVP-ROBO", "ours": false, "icon": "bot", "about": "Gymnasium PvP environment over a headless Paper server and Mineflayer clients, the same stack as the bench's real reference.", "feats": ["real game server physics (Paper)", "Mineflayer client physics"], "runs": "Python, TypeScript (Mineflayer), Java (Paper plugin), a real headless Paper 1.21 server plus Mineflayer bots, CPU", "measured": false}, {"name": "MC-RL-bot", "ours": false, "icon": "bot", "about": "PvP trainer with Mineflayer bots in many parallel arenas on a sped up local Paper server.", "feats": ["real game server physics (Paper)", "Mineflayer client physics", "sword", "axe", "shield", "bow", "crossbow", "cobwebs", "pearls", "golden apples", "potions", "wind charges"], "runs": "JavaScript (Mineflayer), Python, a real Paper 1.21.11 server plus Mineflayer bots, CPU or any torch device", "measured": false}, {"name": "Steve", "ours": false, "icon": "bot", "about": "PPO agent that plays through a real 1.8.9 client against StrikePractice bots on a Paper 1.8.8 server.", "feats": ["real game (all vanilla mechanics of its version)", "rods"], "runs": "Python, Java (Forge 1.8.9 client mod), a real Minecraft 1.8.9 client and a Paper 1.8.8 server, real time", "measured": false}, {"name": "vertex-demo", "ours": false, "icon": "bot", "about": "Fight replay coach plus a server side self-play arena of two server players stepped from Python.", "feats": ["real game (all vanilla mechanics of its version)", "shield", "bow", "crossbow"], "runs": "Java (Fabric mod), Python, a real Fabric 26.2 server, CPU", "measured": false}, {"name": "mc-ai-bot", "ours": false, "icon": "bot", "about": "An arcade-style headless arena (HeadlessArenaSim::step) where one input-driven bot fights a scripted sparring opponent, with velocities in metres per second scaled by the frame time.", "feats": ["movement", "knockback", "sprint hits", "crits", "damage", "shield", "axe disable", "golden apples", "pearls", "water", "rods", "blocks", "fall damage", "end crystal hazards", "1.8 and 1.9+ rulesets", "scripted opponent AI"], "runs": "Rust, CPU (single struct, no batching)", "measured": false}];
+  const REAL = {"walk_40": 8.3748, "sprint_40": 10.8872, "sprint_jump_40": 12.7708, "apex": 1.2522, "stop": 0.33260000000000023, "n_kb": 0.4000000000000001, "n_travel": 1.7368, "s_kb": 0.6999999999999998, "s_travel": 3.0095, "a_after": 0.2193, "second_kb": 0.4000000000000001, "dmg_full": 7, "dmg_half": 2.9142, "dmg_quarter": 1.8391, "dmg_armor": 1.89, "dmg_prot": 0.6804, "dmg_axe": 9, "dmg_crit": 7, "shield_raise": 4.647, "shield_disable": 100.0, "bow": 3.0057};
+  const SIMS = [["Our UHC sim", "ours", "ours", "uhc-v"], ["judas", "orange", "mcsim", "judas"], ["mc-pvp-bowduels", "alt", "bot", "mc-pvp-bowduels"], ["mc-pvp-sword26", "alt", "bot", "mc-pvp-sword26"], ["mcsim", "orange", "mcsim", "mcsim"], ["minecraft-rl", "other", "rust", "minecraft-rl"], ["netherite-multiplayer", "orange", "mcsim", "netherite-multiplayer"], ["pvp-bot-colab", "alt", "bot", "pvp-bot-colab"], ["pvp-trainer", "alt", "bot", "pvp-trainer"], ["pvpbotrl", "other", "rust", "pvpbotrl"], ["rl-mc-pvp-bot", "alt", "bot", "rl-mc-pvp-bot"], ["rl-minecraft-ai", "other", "rust", "rl-minecraft-ai"]];
+  const VALS = {"uhc-mf": {"walk_40": 8.3748, "sprint_40": 10.8872, "sprint_jump_40": 12.7708, "apex": 1.2522, "stop": 0.33260000000000023, "n_kb": 0.4, "n_travel": 1.6855, "s_kb": 0.7, "s_travel": 2.9497, "a_after": 0.2806, "second_kb": 0.4, "dmg_full": 7.0, "dmg_half": 2.9142, "dmg_quarter": 1.8391, "dmg_armor": 1.89, "dmg_prot": 0.6804, "dmg_axe": 9.0, "dmg_crit": 7.0, "shield_raise": 4.615, "shield_disable": 100, "bow": 2.9995}, "uhc-v": {"walk_40": 8.3748, "sprint_40": 10.8872, "sprint_jump_40": 12.7708, "apex": 1.2522, "stop": 0.33260000000000023, "n_kb": 0.4, "n_travel": 1.7299, "s_kb": 0.7, "s_travel": 3.0273, "a_after": 0.2193, "second_kb": 0.4, "dmg_full": 7.0, "dmg_half": 2.9142, "dmg_quarter": 1.8391, "dmg_armor": 1.89, "dmg_prot": 0.6804, "dmg_axe": 9.0, "dmg_crit": 7.0, "shield_raise": 4.655, "shield_disable": 100, "bow": 2.9995}, "cubefight": {"walk_40": 8.3748, "sprint_40": 10.8872, "sprint_jump_40": 12.7708, "apex": 1.2492, "stop": 0.3285, "n_kb": 0.4, "n_travel": 1.7882, "s_kb": 0.9, "s_travel": 4.0235, "a_after": 0.2806, "second_kb": 0.4028, "dmg_full": 1.0, "dmg_half": 1.0, "dmg_quarter": 1.0, "dmg_armor": null, "dmg_prot": null, "dmg_axe": null, "dmg_crit": 1.0, "shield_raise": null, "shield_disable": null, "bow": null}, "judas": {"walk_40": 8.3748, "sprint_40": 10.8872, "sprint_jump_40": 12.7708, "apex": 1.2492, "stop": 0.3285, "n_kb": 0.4, "n_travel": 1.7882, "s_kb": 0.9, "s_travel": 4.0235, "a_after": 0.1899, "second_kb": 0.9038, "dmg_full": null, "dmg_half": null, "dmg_quarter": null, "dmg_armor": null, "dmg_prot": null, "dmg_axe": null, "dmg_crit": null, "shield_raise": null, "shield_disable": null, "bow": null}, "mc-combat": {"walk_40": null, "sprint_40": null, "sprint_jump_40": null, "apex": null, "stop": null, "n_kb": null, "n_travel": null, "s_kb": null, "s_travel": null, "a_after": null, "second_kb": null, "dmg_full": 7, "dmg_half": 2.9142, "dmg_quarter": 1.839, "dmg_armor": 1.89, "dmg_prot": 0.6804, "dmg_axe": 9, "dmg_crit": null, "shield_raise": null, "shield_disable": null, "bow": null}, "mc-pvp-bowduels": {"walk_40": 8.3748, "sprint_40": 10.8872, "sprint_jump_40": 12.7708, "apex": 1.2492, "stop": 0.3285, "n_kb": 0.4, "n_travel": 1.7882, "s_kb": 0.9, "s_travel": 4.0235, "a_after": 0.2806, "second_kb": 0.9038, "dmg_full": null, "dmg_half": null, "dmg_quarter": null, "dmg_armor": null, "dmg_prot": null, "dmg_axe": null, "dmg_crit": null, "shield_raise": null, "shield_disable": null, "bow": 3.0024}, "mc-pvp-sword26": {"walk_40": 8.3748, "sprint_40": 10.8872, "sprint_jump_40": 12.7708, "apex": 1.2522, "stop": 0.3326, "n_kb": 0.4, "n_travel": 1.7882, "s_kb": 0.7, "s_travel": 3.1294, "a_after": 0.2193, "second_kb": 0.4, "dmg_full": 7.0, "dmg_half": 2.9142, "dmg_quarter": 1.839, "dmg_armor": 1.89, "dmg_prot": null, "dmg_axe": null, "dmg_crit": 7.0, "shield_raise": null, "shield_disable": null, "bow": null}, "mcsim": {"walk_40": 8.3748, "sprint_40": 10.8872, "sprint_jump_40": 12.7708, "apex": 1.2522, "stop": 0.3326, "n_kb": 0.4, "n_travel": 1.7882, "s_kb": 0.7, "s_travel": 3.1294, "a_after": 0.0919, "second_kb": 0.7111, "dmg_full": 7.0, "dmg_half": 2.9142, "dmg_quarter": 1.8391, "dmg_armor": 1.89, "dmg_prot": 0.6804, "dmg_axe": 9.0, "dmg_crit": 10.5, "shield_raise": 4, "shield_disable": 105, "bow": 3.0}, "minecraft-rl": {"walk_40": 8.3748, "sprint_40": 10.8224, "sprint_jump_40": 12.5923, "apex": 1.2522, "stop": 0.3326, "n_kb": 0.4, "n_travel": 1.7882, "s_kb": 0.7, "s_travel": 3.1294, "a_after": 0.2193, "second_kb": 0.4, "dmg_full": 7.0, "dmg_half": 7.0, "dmg_quarter": 7.0, "dmg_armor": null, "dmg_prot": 0.6804, "dmg_axe": null, "dmg_crit": 7.0, "shield_raise": null, "shield_disable": null, "bow": null}, "netherite-multiplayer": {"walk_40": 8.3748, "sprint_40": 10.8872, "sprint_jump_40": 11.3292, "apex": 1.2522, "stop": 0.3326, "n_kb": 0.4, "n_travel": 2.7137, "s_kb": 0.9, "s_travel": 6.1058, "a_after": 0.0919, "second_kb": 0.9, "dmg_full": null, "dmg_half": null, "dmg_quarter": null, "dmg_armor": null, "dmg_prot": null, "dmg_axe": null, "dmg_crit": null, "shield_raise": 4, "shield_disable": 100, "bow": null}, "pvp-bot-colab": {"walk_40": 8.3748, "sprint_40": 10.8872, "sprint_jump_40": 14.58, "apex": 1.2522, "stop": 0.3375, "n_kb": 0.3, "n_travel": 1.8521, "s_kb": 0.57, "s_travel": 3.519, "a_after": 0.2806, "second_kb": 0.5881, "dmg_full": 7.0, "dmg_half": 2.6902, "dmg_quarter": 1.7226, "dmg_armor": 1.89, "dmg_prot": 0.378, "dmg_axe": 9.0, "dmg_crit": 10.5, "shield_raise": 4, "shield_disable": 0.0, "bow": null}, "pvp-trainer": {"walk_40": 8.3748, "sprint_40": 10.8872, "sprint_jump_40": 12.7708, "apex": 1.2522, "stop": 0.3326, "n_kb": 0.4, "n_travel": 1.7882, "s_kb": 0.7, "s_travel": 3.1294, "a_after": 0.2193, "second_kb": 0.4, "dmg_full": 7, "dmg_half": 2.9142, "dmg_quarter": 1.839, "dmg_armor": 1.89, "dmg_prot": 0.6804, "dmg_axe": 9, "dmg_crit": 7, "shield_raise": 1, "shield_disable": 100, "bow": 3.0326}, "pvpbotrl": {"walk_40": 8.3748, "sprint_40": 10.8872, "sprint_jump_40": 12.7708, "apex": 1.2522, "stop": 0.3326, "n_kb": 0.4, "n_travel": 1.7882, "s_kb": 0.7, "s_travel": 3.1294, "a_after": 0.2193, "second_kb": 0.4, "dmg_full": 7.0, "dmg_half": 2.9142, "dmg_quarter": 1.839, "dmg_armor": null, "dmg_prot": 0.6804, "dmg_axe": null, "dmg_crit": 7.0, "shield_raise": null, "shield_disable": null, "bow": null}, "rl-mc-pvp-bot": {"walk_40": 8.3748, "sprint_40": 10.8872, "sprint_jump_40": 12.7708, "apex": 1.2522, "stop": 0.3375, "n_kb": 0.4, "n_travel": 1.7882, "s_kb": 0.9, "s_travel": 4.0235, "a_after": 0.1899, "second_kb": 0.4002, "dmg_full": 8.0, "dmg_half": 8.0, "dmg_quarter": 8.0, "dmg_armor": 1.6, "dmg_prot": null, "dmg_axe": null, "dmg_crit": 12.0, "shield_raise": null, "shield_disable": null, "bow": null}, "rl-minecraft-ai": {"walk_40": 8.5457, "sprint_40": 11.1094, "sprint_jump_40": 15.3144, "apex": 0.8322, "stop": 0.3444, "n_kb": 0.4, "n_travel": 2.6452, "s_kb": 0.9, "s_travel": 6.1058, "a_after": 0.1938, "second_kb": 0.9, "dmg_full": 7.0, "dmg_half": 2.9142, "dmg_quarter": 1.8391, "dmg_armor": 1.89, "dmg_prot": 0.6804, "dmg_axe": 9.0, "dmg_crit": 10.5, "shield_raise": 4, "shield_disable": 104, "bow": 3.0}};
+  const SPEEDS = [["judas", "orange", "mcsim", 73070000, "float32. Its float64 build ran 56.0 M on the same RTX 4050, ours 58.6 M"], ["netherite-multiplayer", "orange", "mcsim", 70816855.6, ""], ["mcsim", "orange", "mcsim", 69960000, ""], ["Our UHC sim (CPU + RTX 4050)", "ours", "ours", 66800000, "the GPU and 12 CPU threads running fights together"], ["Our UHC sim (RTX 4050)", "ours", "ours", 58600000, "full precision, byte for byte equal to the CPU version, 65,536 arenas"], ["Our UHC sim (CPU)", "ours", "ours", 14900000, "16 CPU threads, physics of both players on the flat arena, no policy, the block world version runs 601,000"], ["mc-pvp-sword26", "alt", "bot", 8616652, ""], ["minecraft-rl", "other", "rust", 1133927.1, ""], ["pvpbotrl", "other", "rust", 986610.8, ""], ["rl-mc-pvp-bot", "alt", "bot", 884444.0, ""], ["rl-minecraft-ai", "other", "rust", 744238.3, ""], ["pvp-bot-colab", "alt", "bot", 458321.0, ""], ["pvp-trainer", "alt", "bot", 303542, ""], ["mc-pvp-bowduels", "alt", "bot", 135968, ""], ["Our axe PvP sim", "ours", "ours", 22751, "1,024 arenas on one CPU thread, the network's inputs included (the UHC sim numbers are physics only), still NumPy, not yet ported to C or the GPU"], ["Real Minecraft", "real", "real", 20, "a real server runs 20 ticks a second"]];
+  // threads each simulator used when its speed was measured, all on the same PC (Intel i5-13500H, 16 threads, RTX 4050 laptop GPU)
+  const THREADS = {"Our UHC sim (CPU)": 16, "Our UHC sim (RTX 4050)": "gpu", "Our axe PvP sim": 1, "mc-pvp-sword26": 16, "minecraft-rl": 16, "pvpbotrl": 16, "rl-minecraft-ai": 16,
+    "pvp-trainer": 1, "pvp-bot-colab": 1, "rl-mc-pvp-bot": 1, "mc-pvp-bowduels": 1, "mcsim": "gpu", "judas": "gpu", "netherite-multiplayer": "gpu"};
+  const INCLUDES = {"mc-pvp-sword26": "two policies deciding every tick, client and server copies", "mc-pvp-bowduels": "observations for both seats", "Our axe PvP sim": "the network's inputs included while the UHC sim numbers are physics only, still NumPy, not yet ported to C or the GPU", "Our UHC sim (CPU)": "physics of both players, flat arena, no policy (with the block world 601,000 a second)", "Our UHC sim (RTX 4050)": "full precision (float64), byte for byte equal to the CPU version", "Our UHC sim (CPU + RTX 4050)": "the GPU and 12 CPU threads together"};
+  // real single thread measurements where they exist (head to head, same minutes)
+  const ONE_THREAD = {"Our UHC sim (CPU)": 3580000, "mc-pvp-sword26": 987278};
+  const KEYS = Object.keys(REAL);
+  function fidelity(id) {
+    const v = VALS[id], run = KEYS.filter(k => v[k] !== null && v[k] !== undefined);
+    const acc = run.map(k => Math.max(0, 1 - Math.abs(v[k] - REAL[k]) / Math.abs(REAL[k])));
+    const within = run.filter(k => Math.abs(v[k] - REAL[k]) <= 0.01 * Math.abs(REAL[k])).length;
+    return { score: run.length ? 100 * acc.reduce((a, b) => a + b, 0) / acc.length : 0, run: run.length, within };
   }
-  function within(i) { return Object.values(VALUES).filter(v => Math.abs(v[i] - v[0]) <= 0.01 * Math.abs(v[0])).length; }
   VIEWS.sims.forEach(c => {
     if (c.fidelity) {
-      c.bars = SIMS.slice(1).map(([n, st, ic], k) => [n, accuracy(k + 1), st, ic, `${within(k + 1)} of 21 measures within 1% of the real value`])
-        .sort((a, b) => b[1] - a[1]);
-      c.min = 70;
+      c.bars = SIMS.map(([n, st, ic, id]) => { const f = fidelity(id); return [n, f.score, st, ic, `${f.within} of ${f.run} measures within 1% of the real value, ${f.run} of 21 measures could run`, f.run]; })
+        .filter(b => b[5] >= 10).sort((a, b) => b[1] - a[1]).map(b => b.slice(0, 5));
+      c.min = 50;
+    } else if (c.speed) {
+      c.bars = SPEEDS.map(([n, st, ic, v, about]) => { const t = THREADS[n]; const hw = t === "gpu" ? "on the RTX 4050 GPU" : t ? `on ${t} CPU thread${t > 1 ? "s" : ""}` : "";
+        return [n, v, st, ic, [hw, INCLUDES[n] || about].filter(Boolean).join(", ")]; });
+    } else if (c.perThread) {
+      c.bars = SPEEDS.filter(([n]) => typeof THREADS[n] === "number").map(([n, st, ic, v]) => {
+        const one = ONE_THREAD[n];
+        const per = one || v / THREADS[n];
+        const how = one ? `measured on 1 thread (${Math.round(v).toLocaleString()} on ${THREADS[n]} threads)` : `${Math.round(v).toLocaleString()} ticks a second on ${THREADS[n]} thread${THREADS[n] > 1 ? "s" : ""}, divided by the threads`;
+        return [n, per, st, ic, how + (INCLUDES[n] ? ", " + INCLUDES[n] : "")];
+      }).sort((a, b) => b[1] - a[1]);
     } else if (c.key) {
-      const v = VALUES[c.key];
-      c.ref = v[0];
-      c.max = Math.max(...v) * 1.18;
-      c.bars = SIMS.map(([n, st, ic, about], k) => {
-        const off = k === 0 ? "" : (Math.abs(v[k] - v[0]) <= 0.01 * Math.abs(v[0]) ? "matches the real value" : `off by ${(100 * Math.abs(v[k] - v[0]) / Math.abs(v[0])).toFixed(1)}%`);
-        return [n, v[k], st, ic, k === 0 ? about : off];
-      });
+      const r = REAL[c.key];
+      const rows = SIMS.filter(([, , , id]) => VALS[id][c.key] !== null && VALS[id][c.key] !== undefined)
+        .map(([n, st, ic, id]) => { const v = VALS[id][c.key], off = Math.abs(v - r) / Math.abs(r);
+          return [n, v, st, ic, off <= 0.01 ? "within 1% of the real value" : `off by ${(100 * off).toFixed(1)}%`, off]; });
+      rows.sort((a, b) => a[5] - b[5]);
+      c.ref = r;
+      c.max = Math.max(r, ...rows.map(x => x[1])) * 1.15;
+      c.bars = [["Real Minecraft", r, "real", "real", "the true value: server decided physics from up to 30 runs on Paper and vanilla 1.21.11 servers, player decided physics from the real 1.21.11 game client"]].concat(rows.map(x => x.slice(0, 5)));
     }
   });
   const STYLE_VAR = { ours: "var(--ours)", alt: "var(--alt)", other: "var(--other)", orange: "var(--orange)", real: "var(--real)" };
@@ -302,21 +281,41 @@ mark { background: var(--mark); color: inherit; }
     if (card.min !== undefined) return Math.max(100 * (v - card.min) / (card.max - card.min), 0);
     return Math.max(100 * v / card.max, 0);
   }
+  function skeleton(view) {
+    const n = Math.min(VIEWS[view].length, 3);
+    let html = view === "sims" ? `<div class="skel skel-line" style="width:70%"></div><div class="skel skel-line" style="width:45%"></div><div class="skel skel-card"></div>` : "";
+    for (let i = 0; i < n; i++) {
+      html += `<div class="card"><div class="skel skel-line" style="width:40%;height:26px"></div><div class="skel skel-line" style="width:65%"></div><div class="skel-bars">${[72, 90, 55, 80, 38, 64].map(h => `<div class="skel" style="height:${h}%"></div>`).join("")}</div></div>`;
+    }
+    return html;
+  }
+  let renderTimer = null;
   function render(view) {
-    let html = "";
+    cards.innerHTML = skeleton(view);
+    clearTimeout(renderTimer);
+    renderTimer = setTimeout(() => draw(view), 320);
+  }
+  function draw(view) {
+    let html = "", carHtml = "", moreHtml = "", moreCount = 0;
     if (view === "sims") {
-      html += `<div class="intro"><h2 class="lead">We built our own Minecraft simulator to train our neural networks</h2><p class="note" data-edit="sims-intro">Real Minecraft runs at 20 ticks a second, far too slow to train a neural network on millions of fights. So we wrote our own simulator of Minecraft PvP with the same movement, knockback, damage, shields, bows, lava, water, cobwebs and terrain, running about 500,000 ticks a second on a CPU. Below it is measured against the real game and against other public simulators.</p></div>`;
-      html += `<div class="carousel" id="car"><button class="nav prev" type="button" aria-label="Previous simulator">&#8249;</button><div class="viewport"><div class="track">${SIMCARDS.map(c => `<div class="slide"><div class="simcard ${c.ours ? "is-ours" : ""}"><div class="simhead">${ICON[c.icon]}<b>${c.name}</b>${c.ours ? '<span class="tag">ours</span>' : ""}</div><p>${c.about}</p><div class="feats">${c.feats.map(f => `<span>${f}</span>`).join("")}</div><div class="runs">${c.runs}</div></div></div>`).join("")}</div></div><button class="nav next" type="button" aria-label="Next simulator">&#8250;</button><div class="dots">${SIMCARDS.map((c, i) => `<button type="button" aria-label="${c.name}" data-i="${i}"></button>`).join("")}</div></div>`;
-      html += `<div class="legendbar"><span><i style="background:var(--ours)"></i>Ours</span><span><i style="background:var(--real)"></i>Real Minecraft, the true value (dashed line)</span><span><i style="background:var(--orange)"></i>MCSim</span><span><i style="background:var(--other)"></i>rl-minecraft-ai</span></div>`;
+      html += `<div class="intro"><h2 class="lead">We built our own Minecraft simulator to train our neural networks</h2><p class="note clamp" data-edit="sims-intro">Real Minecraft runs at 20 ticks a second, far too slow to train a neural network on millions of fights. So we wrote our own simulator of Minecraft PvP with the same movement, knockback, damage, shields, bows, lava, water, cobwebs and terrain, running about 15 million ticks a second on a CPU, 58.6 million on an RTX 4050 laptop GPU at full precision, and 66.8 million with both together. Below it is measured against the real game and against 11 other public simulators.</p><button type="button" class="more">Read more</button></div>`;
+      carHtml = `<div class="carousel" id="car"><button class="nav prev" type="button" aria-label="Previous simulator">&#8249;</button><div class="viewport"><div class="track">${SIMCARDS.map(c => `<div class="slide"><div class="simcard ${c.ours ? "is-ours" : ""}"><div class="simhead">${ICON[c.icon]}<b>${c.name}</b>${c.ours ? '<span class="tag">ours</span>' : ""}</div><p class="clamp">${c.about}</p><div class="feats">${c.feats.slice(0, 8).map(f => `<span>${f}</span>`).join("")}${c.feats.length > 8 ? `<button type="button" class="chipmore" data-rest="${c.feats.slice(8).join("|")}">+${c.feats.length - 8} more</button>` : ""}</div><div class="runs">${c.runs}</div></div></div>`).join("")}</div></div><button class="nav next" type="button" aria-label="Next simulator">&#8250;</button><div class="dots">${SIMCARDS.map((c, i) => `<button type="button" aria-label="${c.name}" data-i="${i}"></button>`).join("")}</div></div>`;
+      html += carHtml;
+      html += `<div class="legendbar"><span><i style="background:var(--ours)"></i>Ours</span><span><i style="background:var(--real)"></i>Real Minecraft, the true value (dashed line)</span><span><i style="background:var(--orange)"></i>GPU simulators</span><span><i style="background:var(--other)"></i>Rust and C++</span><span><i style="background:var(--alt)"></i>Python, Java and TypeScript</span></div>`;
+    }
+    if (view === "fighters") {
+      html += `<div class="intro"><h2 class="lead">Our best bots against every public bot</h2><p class="note clamp" data-edit="fighters-intro">Each bar is one public PvP bot from GitHub, and its value is the best decided win rate any of our bots reached against it on a real Minecraft server. Green bars are bots we beat. Our UHC bot beats Dominance on both of its settings and the mineflayer-pvp bots, while PvP Bot and VexBot still win. Our axe bot beats the mineflayer-pvp bots and VexBot, while Dominance and SynthSarcasm still win. Our tournament against KaiVox, FightBot, Carpet PvP and PPvPBot is running, and their bars appear here when it finishes.</p><button type="button" class="more">Read more</button></div>`;
     }
     VIEWS[view].forEach((c, ci) => {
-      html += `<div class="card"><h2><i style="background:${c.sq}"></i>${c.title}</h2><p class="sub" data-edit="${view}-${ci}-sub">${c.sub}</p><div class="chart"><div class="plot">`;
+      const main = html;
+      html = "";
+      html += `<div class="card${c.bars.length > 8 ? " dense" : ""}"><h2><i style="background:${c.sq}"></i>${c.title}</h2><div class="subwrap"><p class="sub clamp" data-edit="${c.id || view + "-" + ci}-sub">${c.sub}</p><button type="button" class="more">Read more</button></div><div class="chart"><div class="plot">`;
       c.bars.forEach(([lbl, v, st, ic, tip]) => {
         const h = height(c, v);
         const tiny = h < 16 ? " tiny" : "";
         html += `<div class="col"><div class="b ${st}${tiny}" tabindex="0" style="height:${Math.max(h, 1.5).toFixed(2)}%" data-tip="${lbl}: ${c.fmt(v)}${tip ? ". " + tip : ""}"><span>${c.fmt(v)}</span></div></div>`;
       });
-      if (c.ref !== undefined) html += `<div class="refline" style="bottom:${height(c, c.ref).toFixed(2)}%"><em>real ${c.fmt(c.ref)}</em></div>`;
+      if (c.ref !== undefined) html += `<div class="refline" style="bottom:${height(c, c.ref).toFixed(2)}%"><em>${c.refLabel || "real " + c.fmt(c.ref)}</em></div>`;
       html += `</div><div class="names">`;
       c.bars.forEach(([lbl, , , ic]) => { html += `<div class="name">${ICON[ic]}<div class="lbl">${lbl}</div></div>`; });
       html += `</div></div>`;
@@ -324,10 +323,29 @@ mark { background: var(--mark); color: inherit; }
         html += `<div class="foot"><div class="keys">${c.keys.map(([st, t]) => `<span><i style="background:${STYLE_VAR[st]}"></i>${t}</span>`).join("")}</div></div>`;
       }
       html += `</div>`;
+      if ((view === "sims" && c.key) || c.old) { moreHtml += html; moreCount++; html = main; }
+      else html = main + html;
     });
+    const moreLbl = view === "sims" ? `See all ${moreCount} physics measurements` : `See ${moreCount} more`;
+    if (moreCount) html += `<button type="button" class="seemore" id="seeMore" aria-expanded="false">${moreLbl}</button><div id="moreCharts" hidden>${moreHtml}</div>`;
     cards.innerHTML = html;
     bindTips(cards);
     bindEdits(cards);
+    const seeMore = document.getElementById("seeMore");
+    if (seeMore) seeMore.addEventListener("click", () => {
+      const box = document.getElementById("moreCharts"), open = box.hidden;
+      box.hidden = !open;
+      seeMore.setAttribute("aria-expanded", String(open));
+      seeMore.textContent = open ? (view === "sims" ? "Hide the physics measurements" : "Hide") : moreLbl;
+    });
+    cards.querySelectorAll(".more").forEach(b => b.addEventListener("click", () => {
+      const t = b.previousElementSibling, open = t.classList.toggle("open");
+      b.textContent = open ? "Show less" : "Read more";
+    }));
+    cards.querySelectorAll(".chipmore").forEach(b => b.addEventListener("click", () => {
+      b.insertAdjacentHTML("beforebegin", b.dataset.rest.split("|").map(f => `<span>${f}</span>`).join(""));
+      b.remove();
+    }));
     if (view === "sims") carousel(); else clearInterval(carTimer);
   }
   // one simulator card at a time, our UHC sim first, arrows and dots, sliding right every 6 s until someone hovers it
@@ -420,3 +438,5 @@ mark { background: var(--mark); color: inherit; }
   document.getElementById("editsClose").addEventListener("click", () => { dlg.hidden = true; });
 })();
 </script>
+
+</body></html>
