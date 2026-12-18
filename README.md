@@ -26,6 +26,10 @@ On this server, type `!level [early|middle|late|best]` to choose the fighter for
 
 The [live demo walkthrough](docs/demo-walkthrough.md) has its own `!1v1`, with no arena. The agent walks about 16 blocks away and fights you where you stand, and your items and the agent's are kept.
 
+## Download
+
+Every trained fighter we have kept, for UHC and for the axe duel, from the best to the weak early ones and the human versions, plus the built Fabric mod for Minecraft 1.21.11 and 26.4, is on the [release page](../../releases/tag/weights-v1). One zip per fighter, each with its weights, its results and how to load it. [WEIGHTS.md](WEIGHTS.md) lists them all with what each one beats.
+
 ## How the agents work
 
 This is the "Cursor for Minecraft" idea. You say what you want in chat, and the language model does the smallest part of the job.
