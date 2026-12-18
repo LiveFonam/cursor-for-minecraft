@@ -180,6 +180,10 @@ def consts_header() -> str:
     out.append(f"#define N_CHARGE_CUT {len(charge_cut)}\n")
     out.append(_table("CHARGE_CUT", "double", charge_cut))
     out.append(_table("LANDING_CUT", "double", cut))
+    # the tracked timing's projectile landing tick, as Bodies._projectile_cut is made
+    proj_cut = np.cumsum(C.KNOCKBACK_PROJECTILE_SPLIT)[:-1]
+    out.append(f"#define N_PROJ_LANDING_CUT {len(proj_cut)}\n")
+    out.append(_table("PROJ_LANDING_CUT", "double", proj_cut))
     return "".join(out)
 
 

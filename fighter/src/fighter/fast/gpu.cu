@@ -820,7 +820,8 @@ void *ftg_new(int n, int act_width, const double *cfg, int nkits, const void *co
         g->field_bytes[j] = bytes;
         if (cudaMalloc(&g->field[j], bytes) != cudaSuccess) goto bad;
         cudaMemset(g->field[j], 0, bytes);
-        *(void **)((char *)f + FIELDS_G[j].off) = g->field[j];
+        /* an optional field (fast.c F_OPT) stays NULL until the host uploads it, as fast.c leaves None */
+        *(void **)((char *)f + FIELDS_G[j].off) = FIELDS_G[j].opt ? NULL : g->field[j];
     }
     if (cudaMalloc(&g->ev, 16 * nb * sizeof(double)) != cudaSuccess) goto bad;
     for (int e = 0; e < 16; e++) f->ev[e] = g->ev + e * nb;
@@ -903,6 +904,13 @@ long long ftg_field_bytes(void *h, int j) { return (long long)((Gpu *)h)->field_
 int ftg_put_field(void *h, int j, const void *src) {
     Gpu *g = (Gpu *)h;
     CK(cudaMemcpy(g->field[j], src, g->field_bytes[j], cudaMemcpyHostToDevice));
+    *(void **)((char *)&g->fs + FIELDS_G[j].off) = g->field[j]; /* present (push_consts sends it) */
+    return 0;
+}
+/* an optional field the host holds as None: NULL on the device, as fast.c gives the C kernel */
+int ftg_clear_field(void *h, int j) {
+    Gpu *g = (Gpu *)h;
+    if (FIELDS_G[j].opt) *(void **)((char *)&g->fs + FIELDS_G[j].off) = NULL;
     return 0;
 }
 int ftg_get_field(void *h, int j, void *dst) {

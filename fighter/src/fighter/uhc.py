@@ -440,6 +440,16 @@ class UhcVecEnv(ArenaVecEnv):
             from .view_delay import OpponentView
 
             self.opp_seat_view = OpponentView(self.sim, opp_cfg, seed=seed + 101, me=1)
+        # (human.py): the human profile, off unless UHC_HUMAN=1 (learner) or UHC_HUMAN_OPP=1 (the
+        # scripted opponent) is set. It replaces the learner's view above with its own (the same delay plus the field
+        # of view, sight memory and sounds) and adds the body limits (turn cap, clicks, lock aim) to the step.
+        from .human import HumanProfile as _HumanProfile
+
+        human = _HumanProfile.from_env() if view_delay == "env" else None
+        if human is not None:
+            from .human import build as _build_human
+
+            _build_human(self, human, seed, history)
         self._lost_seen = np.zeros(n_envs)
         self._hp_seen = np.zeros(n_envs)
         self._debt = np.zeros(n_envs)
@@ -532,6 +542,11 @@ class UhcVecEnv(ArenaVecEnv):
         act_delay = self.__dict__.get("act_delay")
         if act_delay is not None:
             act_delay.start(idx)
+            if act_delay.only is not None:
+                act_delay.filter_arenas(idx, [self.pool.name_of(int(a)) for a in idx])
+        limits = self.__dict__.get("human_limits")
+        if limits is not None:
+            limits.start(self.sim, idx)
 
     def step_async(self, actions: np.ndarray) -> None:
         self._obs_memo = None
@@ -554,7 +569,7 @@ class UhcVecEnv(ArenaVecEnv):
         `OpponentPool.act`, which takes them. A pool with its own act (uhc_selfplay.SelfPlayPool) is called plainly."""
         aim, self._aim_opponent = getattr(self, "_aim_opponent", None), None
         seat_view = self.__dict__.get("opp_seat_view")
-        if seat_view is not None and (seat_view.delay > 0).any():
+        if seat_view is not None and seat_view.active():
             # diagnostic (UHC_VIEW_OPP, off by default): the scripted opponent sees the learner late too. Its
             # aim is worked out again inside the view, from where it sees the learner.
             with seat_view.seen():

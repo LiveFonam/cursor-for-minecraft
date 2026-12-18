@@ -214,6 +214,9 @@ class Sim:
     """A batch of independent arenas with two players each."""
 
     pillars: Pillars | None = None
+    # The human profile's per tick turn (human.py): None, or (n, 2, 2) yaw and pitch turned on every tick of
+    # the next decision, set by `human.HumanLimits` right before `step`. None is the old path (the look heads).
+    turn_tick: np.ndarray | None = None
 
     def __init__(
         self, n: int, config: SimConfig | None = None, seed: int = 0, profile: str | None = None
@@ -578,8 +581,12 @@ class Sim:
 
     def _turn(self, a: np.ndarray, first: bool) -> None:
         """Apply the look heads. Lock aim replaces the turn on a held bow or crossbow."""
-        yaw_step = A.SIM_YAW_STEP[a[..., A.YAW]] / self._rotation_ticks
-        pitch_step = A.SIM_PITCH_STEP[a[..., A.PITCH]] / self._rotation_ticks
+        if self.turn_tick is not None:
+            yaw_step = self.turn_tick[..., 0]
+            pitch_step = self.turn_tick[..., 1]
+        else:
+            yaw_step = A.SIM_YAW_STEP[a[..., A.YAW]] / self._rotation_ticks
+            pitch_step = A.SIM_PITCH_STEP[a[..., A.PITCH]] / self._rotation_ticks
         lock = a[..., A.LOCK_AIM] == 1
         if lock.any():
             lock = lock & (self.weapon >= C.BOW)

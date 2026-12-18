@@ -46,6 +46,12 @@ MINEFLAYER_KNOCKBACK_DELAY = 1
 # bench PC: 52, 35, 10 of 97 in the fight recording (Paper), 13, 4, 1 of 18 on a clean Paper 1.21.11 and
 # 8, 6, 4 of 18 on the vanilla 1.21.11 server jar, 73, 45, 15 in all (adapters/landing_split.py in the physics bench).
 KNOCKBACK_DELAY_SPLIT = (0.55, 0.34, 0.11)
+# Share of projectile and mob hits whose knockback first moves the victim 2 and 3 ticks after the hit under the opt in
+# "tracked" timing (movement.MoveConfig.knockback_timing). Such a hit happens in the server's entity tick, after the
+# players moved, and the server sends its velocity with the entity tracker of the next tick, so the victim's move
+# reaches the server 2 ticks after the hit at the earliest (the tick of a hit read from the arrow's own rows). Read
+# from 96 arrow hits on a still mineflayer victim at 5 to 14 blocks on Paper 1.21.11: 78 at 2 and 18 at 3, never 4. The vanilla server jar gave 59, 36 and 1 at 2, 3 and 4 (mean 2.40, Paper 2.19), the live bot plays on Paper.
+KNOCKBACK_PROJECTILE_SPLIT = (0.8125, 0.1875)
 ATTACKER_SLOWDOWN = 0.6
 SHIELD_KNOCKBACK = 0.5
 SAFE_FALL = 3.0

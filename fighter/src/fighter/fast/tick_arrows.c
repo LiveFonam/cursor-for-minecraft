@@ -33,14 +33,14 @@ static FT_HD int projectile_knockback(FS *f, int i, int victim, double px, doubl
     }
     /* an arrow stopped by a shield moves only the server copy (no velocity packet reaches the client) */
     if (!client) return 0;
-    /* drawn timing lands projectile hits with no further delay (the tick after the hit), tracked timing adds the
-       melee draw's 0, 1 or 2 ticks (body.timing_rng, one draw an arena in NumPy's order), fixed timing each client's
-       delay */
+    /* drawn timing lands projectile hits with no further delay (the tick after the hit), tracked timing 2 or 3 ticks
+       after it (KNOCKBACK_PROJECTILE_SPLIT, body.timing_rng, one draw an arena in NumPy's order), fixed timing each
+       client's delay */
     int delay;
     if (f->tracked) {
         double u = draw_double(f->timing_rng);
-        delay = 0;
-        for (int c = 0; c < N_LANDING_CUT; c++) delay += LANDING_CUT[c] <= u;
+        delay = 1;
+        for (int c = 0; c < N_PROJ_LANDING_CUT; c++) delay += PROJ_LANDING_CUT[c] <= u;
     } else {
         delay = f->drawn ? 0 : f->delays[victim];
     }

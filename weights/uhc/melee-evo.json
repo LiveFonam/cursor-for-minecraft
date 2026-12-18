@@ -1,0 +1,27 @@
+{
+ "params": {
+  "lead": 0.4551366791195595,
+  "swing_charge": 0.8566373794671382,
+  "axe_break": 0.6760995336715285,
+  "guard_margin": 1.5422541532686382,
+  "guard_swing": 0.0,
+  "guard_axe": 1.0,
+  "close_dist": 2.6074282809144194,
+  "sprint_dist": 3.1728117675641196,
+  "back_dist": 0.0,
+  "step_charge": 0.03852503185909771,
+  "wtap": 0.8995676841727831,
+  "crit": 0.7975884857522719,
+  "crit_lo": 0.37709878835939925,
+  "crit_hi": 0.8572558368351361,
+  "crit_range": 3.8024782244760598,
+  "strafe": 0.0,
+  "strafe_sign": -0.6195234391431743,
+  "strafe_period": 46.2442357054978,
+  "sprint_in": 0.0,
+  "sprint_charge": 0.742244795864352,
+  "sword_window": 0.0,
+  "guard_margin_bow": 0.5
+ },
+ "from": "CMA-ES search over the scripted guard slot's numbers in the simulator (best of generation 7); guard_margin_bow 0.5 set by hand for bow and crossbow holders"
+}

@@ -91,11 +91,22 @@ def _using(sim, seat: int) -> np.ndarray:
     return hands.use_held(seat)
 
 
+# Pillar fix (opt in with UHC_PILLAR_FIX=1). Within SETTLED_DEGREES of straight down the step
+# closest to the rest is a fine one (under 1 degree), and fine steps are masked within 9 blocks of the other player,
+# so the script's narrowing was skipped and the melee slot's aim at their chest took the pitch head. Next to a tower
+# the look went 40 up and 40 down every other decision and the pillar never grew (traced against tower_archer: 120
+# decisions of jumps at the tower's foot, 1 block placed). Settled now holds the pitch (the neutral step, always legal).
+PILLAR_FIX = os.environ.get("UHC_PILLAR_FIX", "0") == "1"
+
+
 def _look_down(sim, seat: int) -> tuple[np.ndarray, np.ndarray]:
     """The pitch head choice that turns toward straight down, and whether it is there yet."""
     error = POUR_PITCH - sim.pitch[:, seat]
     _yaw_index, pitch_index = A.turn_indices(np.zeros(sim.n), error)
-    return pitch_index, np.abs(error) < SETTLED_DEGREES
+    settled = np.abs(error) < SETTLED_DEGREES
+    if PILLAR_FIX:
+        pitch_index = np.where(settled, A.NEUTRAL_PITCH, pitch_index)
+    return pitch_index, settled
 
 
 def _cover_height(sim, seat: int, want: np.ndarray | None = None) -> np.ndarray:
@@ -207,9 +218,66 @@ def _block_plan(sim, seat: int):
     grounded = sim.on_ground[:, seat]
     above = sim.pos[:, seat, 1] - np.floor(sim.pos[:, seat, 1] + 1e-6)
     slow = sim.vel[:, seat, 1] < BLOCK_PLACE_VY
+    heads = {}
+    if PILLAR_FIX:
+        yaw, edge_pitch, edge, edge_settled = _edge_aim(sim, seat)
+        if edge.any():
+            pitch = np.where(edge, edge_pitch, pitch)
+            settled = np.where(edge, edge_settled, settled)
+            heads[A.YAW] = np.where(edge, yaw, -1)
     jump = (settled & grounded).astype(np.int64)
     press = (settled & ~grounded & (above >= 0.0) & slow & ~_using(sim, seat)).astype(np.int64)
-    return np.full(sim.n, I.BLOCK, dtype=np.int64), {A.PITCH: pitch, A.JUMP: jump, A.USE: press}
+    heads.update({A.PITCH: pitch, A.JUMP: jump, A.USE: press})
+    return np.full(sim.n, I.BLOCK, dtype=np.int64), heads
+
+
+def _edge_aim(sim, seat: int):
+    """Part of the pillar fix (UHC_PILLAR_FIX=1). A body on the edge of its pillar, with air under its centre, looks
+    straight down at nothing within reach and every press fails (traced: 545 of 5867 pillar decisions at a tower's
+    foot under the human profile). Those rows look at the top of the block the body stands on instead, so the new
+    block goes on top of it and the pillar grows off centre. Returns the yaw and pitch head choices, which rows
+    stand on an edge, and whether the look is there (within 2 degrees)."""
+    n = sim.n
+    yaw = np.full(n, A.NEUTRAL_YAW, dtype=np.int64)
+    pitch = np.full(n, A.NEUTRAL_PITCH, dtype=np.int64)
+    edge = np.zeros(n, dtype=bool)
+    settled = np.zeros(n, dtype=bool)
+    if sim.world is None:
+        return yaw, pitch, edge, settled
+    half = C.PLAYER_WIDTH / 2.0 - 1e-3
+    eyes = sim.eyes()[:, seat]
+    for arena in range(n):
+        x, y, z = sim.pos[arena, seat]
+        # the block the body stands on, or (in a jump) the one it will land on, within 2 below the feet
+        best = None
+        for down in range(0, 3):
+            cy = int(np.floor(y - 0.05)) - down
+            if _solid(sim, x, cy, z, arena):
+                break
+            for dx in (-half, half):
+                for dz in (-half, half):
+                    cx, cz = int(np.floor(x + dx)), int(np.floor(z + dz))
+                    if _solid(sim, cx + 0.5, cy, cz + 0.5, arena):
+                        d = (cx + 0.5 - x) ** 2 + (cz + 0.5 - z) ** 2
+                        if best is None or d < best[0]:
+                            best = (d, cx, cz, cy)
+            if best is not None:
+                break
+        if best is None:
+            continue
+        cy = best[3]
+        delta = np.array([best[1] + 0.5, cy + 1.0, best[2] + 0.5]) - eyes[arena]
+        want_yaw = np.degrees(np.arctan2(-delta[0], delta[2]))
+        want_pitch = -np.degrees(np.arctan2(delta[1], np.hypot(delta[0], delta[2])))
+        yaw_error = (want_yaw - sim.yaw[arena, seat] + 180.0) % 360.0 - 180.0
+        pitch_error = want_pitch - sim.pitch[arena, seat]
+        yi, pi = A.turn_indices(np.array([yaw_error]), np.array([pitch_error]))
+        # under a degree the closest step is a fine one, masked near the other player: hold instead
+        yaw[arena] = A.NEUTRAL_YAW if abs(yaw_error) < 1.0 else int(yi[0])
+        pitch[arena] = A.NEUTRAL_PITCH if abs(pitch_error) < 1.0 else int(pi[0])
+        edge[arena] = True
+        settled[arena] = abs(yaw_error) < SETTLED_DEGREES and abs(pitch_error) < SETTLED_DEGREES
+    return yaw, pitch, edge, settled
 
 
 def _eat_plan(sim, seat: int):
@@ -1700,6 +1768,16 @@ def _block_stop_plan(sim, seat: int):
     return _place_plan(sim, seat, _rush_cells(sim, seat, (gap >= 2.8) & (gap <= 5.5)), I.BLOCK)
 
 
+def _util(name: str):
+    """A function of uhc_utility.py (lava, webs, web escape, heal punish), imported on use."""
+    def call(sim, seat):
+        from . import uhc_utility as U
+
+        return getattr(U, name)(sim, seat)
+
+    return call
+
+
 # Priority order, first match wins. Dying in lava or to a fall beats being low, and getting
 # behind cover comes before the bite the cover is for.
 SCRIPTS: tuple[Script, ...] = (
@@ -1711,6 +1789,7 @@ SCRIPTS: tuple[Script, ...] = (
     # list, the dodge kept the bucket from being used and lava_dropper fell from 102 to 59 won of 125.
     Script("lava_dodge", _lava_dodge, _lava_dodge_plan, "lava over the head: block over it up a pillar, else step out (off unless UHC_LAVA_DODGE)"),
     Script("refill", _refill, _refill_plan, "scoop our own water back into the empty bucket (off unless UHC_WATER_RESERVE)"),
+    Script("web_escape", _util("web_escape"), _util("web_escape_plan"), "in a web: water on top of it, else the sword (off unless UHC_WEB_ESCAPE)"),
     Script("web_out", _web_out, _web_out_plan, "cut the cobweb we are caught in with the sword (off unless FIX_WEB_OUT)"),
     # Cover goes before eat on purpose, because `which` is first match wins and the point of the move is
     # to be behind something before spending 32 ticks on a bite. `_eat_now` fires whenever it is low and
@@ -1721,8 +1800,14 @@ SCRIPTS: tuple[Script, ...] = (
     Script("tower", _needs_tower, _block_plan, "pillar up out of reach before eating (off unless UHC_TOWER_UP)"),
     Script("god_bridge", lambda sim, seat: __import__(__package__ + ".uhc_bridging", fromlist=["when"]).when(sim, seat), lambda sim, seat: __import__(__package__ + ".uhc_bridging", fromlist=["plan"]).plan(sim, seat), "god bridge toward them over a real gap or up to higher ground, ahead of eat so a bite under arrows does not hand the walk back to the network on a 1 wide bridge, one timed press a block (off unless UHC_GOD_BRIDGE, uhc_bridging.py)"),
     Script("eat_web", _eat_web, _eat_web_plan, "low and they are close and free: web their feet before the bite (off unless FIX_EAT_WEB)"),
+    Script("punish_heal", _util("punish_heal"), _util("punish_heal_plan"), "they eat 3.5 to 16 away: run at them, the bow past 12 (off unless UHC_PUNISH_HEAL)"),
     Script("eat", _eat_now, _eat_plan, "eat a golden apple once it is safe to"),
     Script("punish_eat", _punish_eat, _punish_eat_plan, "they eat 5 to 24 blocks away: an arrow costs them the bite (off unless FIX_PUNISH_EAT)"),
+    Script("lava_on", _util("lava_on"), _util("lava_on_plan"), "lava under their feet at 3 to 4.4 blocks (off unless UHC_LAVA_OFF)"),
+    Script("lava_wait", _util("lava_wait"), _util("lava_wait_plan"), "they stand in lava or burn close by: do not walk in after them (off unless UHC_LAVA_WAIT)"),
+    Script("web_on", _util("web_on"), _util("web_on_plan"), "a cobweb on their feet at 2.75 to 4.3 blocks (off unless UHC_WEB_OFF)"),
+    Script("lava_back", _util("lava_back"), _util("lava_back_plan"), "scoop our own lava back once they left it (with UHC_LAVA_OFF)"),
+    Script("water_back", _util("water_back"), _util("water_back_plan"), "scoop the web escape water back (with UHC_WEB_ESCAPE)"),
     Script("block_stop", _block_stop, _block_stop_plan, "they sprint straight in from 2.8 to 5.5: a block in front of their feet (off unless FIX_BLOCK_STOP)"),
     Script("sword_open", _sword_open, _sword_open_plan, "the sword against a player who never shields (off unless UHC_SWORD_OPEN)"),
     Script("drop_vs_axer", _drop_vs_axer, _drop_vs_axer_plan, "no shield against a reactive axer's axe (off unless UHC_SMART_AXE)"),

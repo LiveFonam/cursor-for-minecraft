@@ -415,6 +415,8 @@ def train_fight(
     kit_rules=None,
     device: str | None = "auto",
     act_device: str | None = None,
+    lr: float | None = None,
+    n_epochs: int | None = None,
 ) -> dict:
     """Train in full UHC rounds with random kits, resumable, checkpointed and watched for farming.
 
@@ -465,6 +467,19 @@ def train_fight(
     else:
         model = build_uhc_model(env, seed=seed, wide=wide, device=device, act_device=act_device)
     print(json.dumps({"learner": str(model.device), "acting": str(model.act_device or model.device)}), flush=True)
+    if lr is not None or n_epochs is not None:
+        # Fine tuning a trained fighter at the default 3e-4 lost 10 to 35 points on
+        # matchups outside the changed mix within 100 to 300 K steps, 5e-5 kept them
+        if lr is not None:
+            model.learning_rate = float(lr)
+            model._setup_lr_schedule()
+        if n_epochs is not None:
+            model.n_epochs = int(n_epochs)
+        print(json.dumps({"learning_rate": float(model.learning_rate), "n_epochs": int(model.n_epochs)}), flush=True)
+    # (anchor.py): anchored fine tuning, off unless UHC_ANCHOR is set
+    from .anchor import from_env as _anchor_from_env
+
+    anchor = _anchor_from_env(model)
     if league > 0.0:
         # Seed the league with the fighter as it starts, or the first chunk is not self play at all.
         # `_act_league` falls back to `swinger` for any arena whose snapshot index is -1, so with an empty
@@ -500,6 +515,7 @@ def train_fight(
             "steps_per_second": round((at - first_step) / max(time.monotonic() - started, 1e-6), 1),
             "fights": env.fights,
             "farm": watcher.summary(),
+            **({"anchor": anchor.report()} if anchor is not None else {}),
         }), flush=True)
     elapsed = time.monotonic() - started
     row = {
@@ -635,6 +651,8 @@ def main() -> None:
     parser.add_argument("--flat", action="store_true", help="train every round on uhc.flat_world(), flat ground")
     # the tier test UHC kit (uhc.TIER_KIT_RULES), fixed counts and a crossbow, instead of random kits
     parser.add_argument("--tier-kit", action="store_true", help="deal uhc.TIER_KIT_RULES, the tier test UHC kit")
+    parser.add_argument("--lr", type=float, default=None, help="learning rate for this run (saved models keep 3e-4 otherwise)")
+    parser.add_argument("--n-epochs", type=int, default=None, help="PPO epochs per rollout for this run")
     parser.add_argument("--out", default=None)
     parser.add_argument("--world-cache", default=None)
     args = parser.parse_args()
@@ -653,7 +671,8 @@ def main() -> None:
                                      league=args.league,
                                      base=_flat_base(args.flat),
                                      kit_rules=_tier_rules(args.tier_kit),
-                                     device=args.device, act_device=args.act_device)), flush=True)
+                                     device=args.device, act_device=args.act_device,
+                                     lr=args.lr, n_epochs=args.n_epochs)), flush=True)
     if args.drill is not None:
         names = list(DRILLS) if args.drill == "all" else args.drill.split(",")
         for name in names:

@@ -265,6 +265,10 @@ class OpponentView:
             self._cache = self.at(self.sim.ticks - self.delay)
         return self._cache
 
+    def active(self) -> bool:
+        """Whether any arena sees the other player late (the swap does nothing otherwise)."""
+        return bool((self.delay > 0).any())
+
     # ------------------------------------------------------------------ the swap
     @contextmanager
     def seen(self):

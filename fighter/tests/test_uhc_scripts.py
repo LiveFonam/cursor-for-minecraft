@@ -295,13 +295,16 @@ def test_every_live_script_presses_an_item_that_actually_does_something():
         # measured at 100.0 per cent of the block pillar drill against 0.0 for the version it replaced.
         # The movement, weapon and shield scripts (sword_open among them) press no item at all and only
         # hold heads, so they are pinned to pressing nothing and to holding something.
-        # Two opt in scripts press another item that acts where it points: refill scoops our own water
-        # back with the empty bucket (looking down at it), eat_web places a cobweb at their feet.
-        own_item = {"refill": I.EMPTY_BUCKET, "eat_web": I.COBWEB}
+        # Some opt in scripts press another item that acts where it points: refill, lava_back and
+        # water_back scoop our own fluid back with the empty bucket (looking down at it), eat_web and
+        # web_on place a cobweb at their feet, lava_on pours lava at their feet. lava_wait leaves the
+        # item head to the network (-1) and only holds movement heads.
+        own_item = {"refill": I.EMPTY_BUCKET, "lava_back": I.EMPTY_BUCKET, "water_back": I.EMPTY_BUCKET,
+                    "eat_web": I.COBWEB, "web_on": I.COBWEB, "lava_on": I.LAVA_BUCKET}
         item_free = []
         for script in S.SCRIPTS:
             item, heads = script.plan(sim, 0)
-            if int(item[0]) == I.NO_ITEM:
+            if int(item[0]) in (I.NO_ITEM, -1):
                 assert heads, script.name
                 item_free.append(script.name)
                 continue

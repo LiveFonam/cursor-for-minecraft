@@ -133,6 +133,7 @@ typedef struct FS {
     u8 *on_ground, *sprinting, *sprint_held, *loaded, *load_wait, *shot_wait, *use_prev, *sneak_key;
     i64 *weapon, *hurt_timer, *shield_ticks, *shield_disabled, *shield_ready, *draw_ticks, *load_ticks;
     i64 *reload_delay, *followup, *ammo, *ticks;
+    const f64 *turn_tick; /* (n, 2, 2) the turn of each tick, yaw then pitch, or NULL (human.py) */
     /* arrows */
     u8 *arrow_on, *arrow_crit, *arrow_bounced, *arrow_pickup, *arrow_flame, *stuck_on;
     f64 *arrow_pos, *arrow_vel, *arrow_damage;

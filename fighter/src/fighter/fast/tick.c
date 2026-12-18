@@ -178,8 +178,15 @@ static inline FT_HD void turn_body(FS *f, int i, int do_turn, double rot) {
         size_t k = IX(i, s);
         const i64 *a = act_of(f, k);
         if (do_turn) {
-            double ys = SIM_YAW_STEP[a[A_YAW]] / rot;
-            double ps = SIM_PITCH_STEP[a[A_PITCH]] / rot;
+            double ys, ps;
+            if (f->turn_tick) {
+                /* the human profile's capped turn of this tick (human.py), set per decision by Python */
+                ys = f->turn_tick[2 * k];
+                ps = f->turn_tick[2 * k + 1];
+            } else {
+                ys = SIM_YAW_STEP[a[A_YAW]] / rot;
+                ps = SIM_PITCH_STEP[a[A_PITCH]] / rot;
+            }
             double y = f->yaw[k] + ys;
             f->yaw[k] = yaw_mod(y + 180.0) - 180.0;
             f->pitch[k] = clip2(f->pitch[k] + ps, -90.0, 90.0);

@@ -70,6 +70,7 @@ static const FieldSpec FIELDS[] = {
     F(O_SIM, "followup", followup, T_I64, 1, L_NB, F_COPY),
     F(O_SIM, "ammo", ammo, T_I64, 1, L_NB, 0),
     F(O_SIM, "ticks", ticks, T_I64, 1, L_N, 0),
+    F(O_SIM, "turn_tick", turn_tick, T_F64, 2, L_NB, F_OPT),
     F(O_SIM, "arrow_on", arrow_on, T_U8, 12, L_N, 0),
     F(O_SIM, "arrow_crit", arrow_crit, T_U8, 12, L_N, 0),
     F(O_SIM, "arrow_bounced", arrow_bounced, T_U8, 12, L_N, 0),

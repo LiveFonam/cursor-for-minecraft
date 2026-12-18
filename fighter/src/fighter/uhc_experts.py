@@ -604,7 +604,181 @@ def scripted_melee_edge_noshield(obs: np.ndarray, mask: np.ndarray) -> np.ndarra
     return scripted_melee(obs, mask, feet="edge", keep_shield=False)
 
 
+# The evolvable melee slot. The scripted guard slot with its fixed numbers turned
+# into parameters, plus a few moves it never had (w tap and sprint reset after a landed hit, crit jumps, scripted
+# strafing, the sword while their shield is down, a lower shield against their axe). With the defaults below it is
+# the guard slot decision for decision (tools/evo_parity.py checks that on recorded play). Parameters come from
+# UHC_MELEE_PARAMS (a JSON object or a path to one) or `set_evo_params`. Name: "scripted-evo".
+EVO_DEFAULTS = {
+    "lead": 0.0,           # ticks to lead the seen body along its seen motion (as UHC_SLOT_LEAD)
+    "swing_charge": -1.0,  # below 0: swing on the ready input, else swing at own charge >= this
+    "axe_break": 0.0,      # above 0.5: an axe swing on a raised shield in front at any charge
+    "guard_margin": 0.5,   # shield up inside reach + this (body distance), except the decision a swing lands
+    "guard_swing": 0.0,    # shield only while their swing charge is at least this (0: always)
+    "guard_axe": 1.0,      # below 0.5: no shield while their axe is out
+    "close_dist": 2.5,     # forward key while the body is farther than this
+    "sprint_dist": 3.0,    # sprint key while the body is farther than this
+    "back_dist": 0.0,      # back key while the body is closer than this
+    "step_charge": 0.0,    # forward only once our own charge is at least this
+    "wtap": 0.0,           # above 0.5: forward and sprint released on a fresh landed hit, above 1.5: back key too
+    "crit": 0.0,           # above 0.5: the slot owns the jump and jumps for crits
+    "crit_lo": 0.55,       # crit jump window on own charge
+    "crit_hi": 0.95,
+    "crit_range": 3.6,     # crit jumps only inside this body distance
+    "strafe": 0.0,         # below 0.5: the network strafes, 0.5 to 1.5: away from their aim, above 1.5: flip by time
+    "strafe_sign": 1.0,    # which way the scripted strafe goes (sign)
+    "strafe_period": 32.0, # ticks between flips for the timed strafe
+    "sword": 0.0,          # above 0.5: the sword while their shield is down, the axe while it is up
+    # melee gaps seen in live rounds: sprint hits 0.41 a round against Dominance's 3.13,
+    # 0 sword hits in 187 shield disable windows.
+    "sprint_in": 0.0,      # above 0.5: step into the swing with forward and sprint once our charge is sprint_charge
+    "sprint_charge": 0.7,  # (with wtap the sprint is released on the hit and pressed fresh again: the sprint reset)
+    "sword_window": 0.0,   # above 0.5: the sword while their shield is disabled (after our axe broke it), then the axe
+    # the shield distance while they hold a bow or crossbow (below 0: the same as guard_margin). A shield raised
+    # from 4.5 blocks slows the chase of a backing archer (the archer fell 10 to 20 points with guard_margin 1.5).
+    "guard_margin_bow": -1.0,
+}
+EVO_PARAMS = dict(EVO_DEFAULTS)
+# Who owns the jump between crit leaps: "hold" the slot keeps it at 0 inside crit range (as CMA-ES tuned it,
+# lava_dropper fell to 44 because the bot could not jump up after it), "leap" the slot owns only the leap (the archer
+# fell to 56 with 31 per cent timeouts), "level" (default) hold while they stand within a block of our height and
+# leave the jump to the network and the climbing scripts when they are above or below. UHC_CRIT_JUMP=hold|leap|level.
+CRIT_JUMP = os.environ.get("UHC_CRIT_JUMP", "level").strip() or "level"
+if os.environ.get("UHC_CRIT_LEAP_ONLY", "") == "0":
+    CRIT_JUMP = "hold"
+THEIR_AIM_OFFSET = 56
+ROUND_CLOCK = 67
+THEIR_CROSSBOW = 50
+THEIR_BOW = 51
+
+
+def set_evo_params(params: dict | None) -> dict:
+    """Replace the evolvable slot's parameters (missing names keep their defaults) and its owned heads."""
+    global EVO_PARAMS
+    merged = dict(EVO_DEFAULTS)
+    for key, value in (params or {}).items():
+        if key not in EVO_DEFAULTS:
+            raise ValueError(f"unknown melee parameter {key!r}")
+        merged[key] = float(value)
+    EVO_PARAMS = merged
+    heads = MELEE_HEADS
+    if merged["crit"] > 0.5:
+        heads = heads + (A.JUMP,)
+    if merged["strafe"] > 0.5:
+        heads = heads + (A.STRAFE,)
+    scripted_melee_evo.heads = heads
+    return merged
+
+
+def scripted_melee_evo(obs: np.ndarray, mask: np.ndarray) -> np.ndarray:
+    """The guard slot with every number a parameter (EVO_PARAMS)."""
+    P = EVO_PARAMS
+    rows = len(obs)
+    out = np.zeros((rows, len(UHC_INTERFACE.nvec)), dtype=np.int64)
+    out[:, A.YAW] = A.NEUTRAL_YAW
+    out[:, A.PITCH] = A.NEUTRAL_PITCH
+    if rows == 0:
+        return out
+    yaw_error = np.degrees(np.arctan2(obs[:, AIM_SIN], obs[:, AIM_COS]))
+    pitch_error = obs[:, PITCH_ERROR] * PITCH_SCALE
+    body = obs[:, BODY_DISTANCE] * BODY_SCALE
+    predicted_hit = None
+    if P["lead"] > 0.0:
+        yaw_error, pitch_error, body, predicted_hit = _lead_target(obs, yaw_error, pitch_error, body, P["lead"])
+    yaw_start = _head_start(A.YAW)
+    pitch_start = _head_start(A.PITCH)
+    out[:, A.YAW] = _closest_legal(
+        A.SIM_YAW_STEP, -yaw_error, mask[:, yaw_start : yaw_start + _head_width(A.YAW)], A.NEUTRAL_YAW,
+    )
+    out[:, A.PITCH] = _closest_legal(
+        A.SIM_PITCH_STEP, -pitch_error, mask[:, pitch_start : pitch_start + _head_width(A.PITCH)], A.NEUTRAL_PITCH,
+    )
+    on_body = obs[:, CROSSHAIR_IN_REACH] > 0.5 if predicted_hit is None else predicted_hit
+    charge = obs[:, OWN_CHARGE]
+    ready = obs[:, OWN_READY] > 0.5 if P["swing_charge"] < 0.0 else charge >= P["swing_charge"]
+    landing = on_body & ready
+    guarded = (obs[:, THEIR_SHIELD_FULL] > 0.5) & (obs[:, THEIR_FACING] > 0.0)
+    weapon_start = _head_start(A.WEAPON)
+    axe = int(A.WEAPON_ACTION[C.AXE])
+    sword = int(A.WEAPON_ACTION[C.SWORD])
+    holding_axe = mask[:, weapon_start + axe]
+    landing = landing & ~(guarded & ~holding_axe)
+    if P["axe_break"] > 0.5:
+        landing = landing | (on_body & guarded & (obs[:, OWN_AXE] > 0.5))
+    out[:, A.ATTACK] = np.where(landing, A.ATTACK_CLICK, 0)
+
+    margin = np.full(rows, P["guard_margin"])
+    if P["guard_margin_bow"] >= 0.0:
+        bow = (obs[:, THEIR_BOW] > 0.5) | (obs[:, THEIR_CROSSBOW] > 0.5)
+        margin = np.where(bow, P["guard_margin_bow"], margin)
+    shield = (body <= C.ATTACK_REACH + margin) & ~landing
+    if P["guard_swing"] > 0.0:
+        shield = shield & (obs[:, THEIR_SWING_READY] >= P["guard_swing"])
+    if P["guard_axe"] < 0.5:
+        shield = shield & ~(obs[:, THEIR_AXE] > 0.5)
+    out[:, A.USE] = np.where(shield, 1, 0)
+
+    struck = obs[:, THEIR_HURT] >= HURT_FRESH
+    forward = (body > P["close_dist"]) & (charge >= P["step_charge"])
+    back = body < P["back_dist"]
+    sprint = body > P["sprint_dist"]
+    if P["wtap"] > 0.5:
+        forward = forward & ~struck
+        sprint = sprint & ~struck
+        if P["wtap"] > 1.5:
+            back = back | struck
+    if P["sprint_in"] > 0.5:
+        go = (body <= C.ATTACK_REACH + 0.6) & (charge >= P["sprint_charge"]) & ~struck
+        forward = forward | go
+        back = back & ~go
+        sprint = sprint | go
+    out[:, A.FORWARD] = np.select([back, forward], [A.KEY_BACK, A.KEY_FORWARD], A.NEUTRAL_FORWARD)
+    out[:, A.SPRINT] = sprint.astype(np.int64)
+
+    if P["crit"] > 0.5:
+        leap = (body <= P["crit_range"]) & (obs[:, ON_GROUND] > 0.5) & (charge >= P["crit_lo"]) & (charge <= P["crit_hi"])
+        # only the leap is the slot's: elsewhere the jump stays with the network and the scripts (-1, see _narrow).
+        # Owning it on every decision in range cost lava_dropper 44 points (no jumping up after it).
+        if CRIT_JUMP == "hold":
+            rest = np.zeros(rows, dtype=np.int64)
+        elif CRIT_JUMP == "leap":
+            rest = np.full(rows, -1, dtype=np.int64)
+        else:
+            flat = obs[:, FLAT_DISTANCE] * FLAT_SCALE
+            my_pitch = np.degrees(np.arcsin(np.clip(obs[:, OWN_PITCH_SIN], -1.0, 1.0)))
+            rise = -flat * np.tan(np.radians(np.clip(my_pitch - obs[:, PITCH_ERROR] * PITCH_SCALE, -89.0, 89.0)))
+            # their chest against our eye: about -0.72 on level ground, so a block up or down is past 0.3 or -1.7
+            level = (rise > -1.7) & (rise < 0.3)
+            rest = np.where(level, 0, -1).astype(np.int64)
+        out[:, A.JUMP] = np.where(leap, 1, rest)
+    if P["strafe"] > 0.5:
+        if P["strafe"] <= 1.5:
+            side = np.sign(obs[:, THEIR_AIM_OFFSET])
+            side = np.where(side == 0, 1.0, side) * np.sign(P["strafe_sign"] or 1.0)
+        else:
+            t = obs[:, ROUND_CLOCK] * 1200.0
+            side = np.where((t // max(P["strafe_period"], 2.0)) % 2 == 0, 1.0, -1.0) * np.sign(P["strafe_sign"] or 1.0)
+        out[:, A.STRAFE] = np.where(side > 0, A.KEY_RIGHT, A.KEY_LEFT)
+
+    out[:, A.WEAPON] = np.where(mask[:, weapon_start + axe], axe, A.WEAPON_KEEP)
+    if P["sword"] > 0.5:
+        up = (obs[:, THEIR_SHIELD_FULL] > 0.5) & (obs[:, THEIR_FACING] > 0.0)
+        out[:, A.WEAPON] = np.where(~up & mask[:, weapon_start + sword], sword, out[:, A.WEAPON])
+    if P["sword_window"] > 0.5:
+        broken = obs[:, THEIR_SHIELD_COOLDOWN] > 0
+        out[:, A.WEAPON] = np.where(broken & mask[:, weapon_start + sword], sword, out[:, A.WEAPON])
+    return out
+
+
 MELEE_HEADS = (A.YAW, A.PITCH, A.ATTACK, A.WEAPON, A.SPRINT, A.FORWARD, A.USE)
+scripted_melee_evo.heads = MELEE_HEADS
+_evo_env = os.environ.get("UHC_MELEE_PARAMS", "").strip()
+if _evo_env:
+    import json as _json
+
+    _text = open(_evo_env).read() if not _evo_env.startswith("{") else _evo_env
+    _loaded = _json.loads(_text)
+    set_evo_params(_loaded.get("params", _loaded) if isinstance(_loaded, dict) else None)
 scripted_melee.heads = MELEE_HEADS
 scripted_melee_react.heads = MELEE_HEADS
 scripted_melee_guard.heads = MELEE_HEADS
@@ -691,6 +865,8 @@ NAMED_ACTORS = {
     # flight keeps the expert it started with, and so the two can be read side by side.
     "scripted-edge": {"melee": scripted_melee_edge},
     "scripted-edge-noshield": {"melee": scripted_melee_edge_noshield},
+    # the guard slot with its numbers as parameters, see EVO_DEFAULTS.
+    "scripted-evo": {"melee": scripted_melee_evo},
 }
 
 
@@ -772,6 +948,13 @@ def _narrow(mask: np.ndarray, rows: np.ndarray, start: int, width: int, choice: 
     each row's check before writing that row (and no row writes another's)."""
     if len(rows) == 0:
         return
+    #: a negative choice leaves that row's head alone (the evolvable slot's crit jump owns the
+    # jump only on the decisions it leaps, so the network and the climbing scripts keep it otherwise).
+    keep = choice >= 0
+    if not keep.all():
+        rows, choice = rows[keep], choice[keep]
+        if len(rows) == 0:
+            return
     legal = mask if legal is None else legal
     ok = legal[rows, start + choice].astype(bool)
     if not ok.any():

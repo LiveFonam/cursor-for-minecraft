@@ -246,8 +246,14 @@ class ArenaVecEnv(VecEnv):
         obs = self._remembered_obs()
         with self._learner_view():
             if obs is not None:
-                return self.interface.masks(self.sim, 0, self.allowed, obs=obs)
-            return self.interface.masks(self.sim, 0, self.allowed)
+                mask = self.interface.masks(self.sim, 0, self.allowed, obs=obs)
+            else:
+                mask = self.interface.masks(self.sim, 0, self.allowed)
+        limits = self.__dict__.get("human_limits")
+        if limits is not None:
+            # human.py (opt in): the click limit on the attack head
+            mask = limits.mask(self.sim, mask, 0)
+        return mask
 
     # The observation once per step. An interface with expert slots (`uhc_experts.UhcLayeredInterface`,
     # `reuses_obs`) builds the learner's observation inside its masks, and in training the masks are asked for
@@ -315,7 +321,14 @@ class ArenaVecEnv(VecEnv):
         if self.interface.apply is not None:
             self.interface.apply(self.sim, 0, extra, None)
         joined = np.stack([actions, opponent], axis=1)
+        limits = self.__dict__.get("human_limits")
+        if limits is not None:
+            # human.py (opt in): the turn cap with carry, the click limit and lock aim, on what the bodies carry out
+            joined = limits.before(self, joined)
+            actions = joined[:, 0]
         events = self.sim.step(joined)
+        if limits is not None:
+            limits.after(self, events)
         view = self.__dict__.get("opp_view")
         if view is not None:
             view.record()

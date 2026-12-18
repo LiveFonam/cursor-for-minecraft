@@ -47,6 +47,12 @@ class ActionDelay:
         self.last_due = np.zeros(n, dtype=np.int64)
         self.held = None
         self.applied = 0
+        # (opt in UHC_ACT_DELAY_ONLY=name,name): only arenas against these opponents get the
+        # delay, the rest act at once (k 0, no jitter), so one training run mixes delayed clone rounds and plain panel
+        # rounds. Empty: every arena is delayed as before.
+        only = os.environ.get("UHC_ACT_DELAY_ONLY", "").strip()
+        self.only = {name.strip() for name in only.split(",") if name.strip()} or None
+        self.instant = np.zeros(n, dtype=bool)
 
     @classmethod
     def from_env(cls, n: int, seed: int = 0) -> "ActionDelay | None":
@@ -65,6 +71,19 @@ class ActionDelay:
         self.last_due[idx] = 0
         if self.held is not None:
             self.held[idx] = self._idle(len(idx))
+
+    def filter_arenas(self, idx: np.ndarray, names: list[str]) -> None:
+        """With UHC_ACT_DELAY_ONLY, arenas whose opponent is not listed act at once (called after start)."""
+        if self.only is None:
+            return
+        idx = np.asarray(idx)
+        if idx.dtype == bool:
+            idx = np.flatnonzero(idx)
+        for a, name in zip(idx, names):
+            plain = name not in self.only
+            self.instant[int(a)] = plain
+            if plain:
+                self.k[int(a)] = 0
 
     def _idle(self, count: int) -> np.ndarray:
         out = np.zeros((count, self.held.shape[1]), dtype=np.int64)
@@ -85,6 +104,8 @@ class ActionDelay:
         pitch_target = np.clip(sim.pitch[:, 0] + A.SIM_PITCH_STEP[joined[:, A.PITCH]], -90.0, 90.0)
         jit = self.rng.integers(0, self.jitter + 1, size=n) if self.jitter > 0 else np.zeros(n, dtype=np.int64)
         early = self.rng.integers(0, 2, size=n)
+        if self.only is not None:
+            jit = np.where(self.instant, 0, jit)
         due = np.maximum(now + self.k + jit, self.last_due)
         self.last_due = due
         out = self.held.copy()

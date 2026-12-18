@@ -30,13 +30,18 @@ SENSE_CODES = {"vanilla": 0, "mineflayer": 3}
 # The client of each seat when a config names none: seat 0 is our bot, a mineflayer client in live play, and seat 1
 # the opponent, a person on the vanilla client. "vanilla" for both seats is the old default.
 DEFAULT_CLIENT_MODEL = ("mineflayer", "vanilla")
+# The world kernel's fluid sense code of each client model (world/kernel.c fluid_box_many): 3 is mineflayer's own
+# rule, measured (a body in shallow flowing water feels the full current, the vanilla height test
+# does not apply).
+SENSE_CODES = {"vanilla": 0, "mineflayer": 3}
 # How a hit's knockback reaches the victim's client when a config names no timing: "drawn" lands a melee hit's 0, 1
 # or 2 ticks after the hit with `constants.KNOCKBACK_DELAY_SPLIT`, "fixed" after each client's fixed delay (the old rule).
-# "tracked" (opt in) is "drawn" for melee hits and gives projectile and mob hits the same drawn delay.
-# A projectile hit happens in the server's entity tick, after the players moved, and its velocity goes out with the
-# entity tracker, so it lands 1, 2 or 3 ticks after the hit where a melee hit lands 0, 1 or 2 (measured on Paper
-# 1.21.11: an arrow's knockback first moved the still victim 1, 2, 1, 1, 2, 2 server ticks after the hit, a standing
-# melee hit's 1, 0, 1, 1, 0, 1, in the same session; "drawn" lands every projectile hit 1 tick after it).
+# "tracked" (opt in) is "drawn" for melee hits and lands projectile and mob hits 2 or 3 ticks after the
+# hit with `constants.KNOCKBACK_PROJECTILE_SPLIT`. Such a hit happens in the server's entity tick, after the players
+# moved, its velocity goes out with the next tick's entity tracker, and the victim's move reaches the server 1 or 2
+# ticks after that (measured on Paper 1.21.11, 96 arrows on a still victim: 2 ticks 78 times, 3 ticks 18 times, the
+# hit's tick read from the arrow's own rows). "drawn" lands every projectile hit 1 tick after it, 1.19 ticks early on
+# average.
 # FIGHTER_KB_TIMING sets the default.
 DEFAULT_KNOCKBACK_TIMING = os.environ.get("FIGHTER_KB_TIMING", "drawn")
 KNOCKBACK_TIMINGS = ("drawn", "fixed", "tracked")
@@ -140,6 +145,8 @@ class MoveConfig:
         seat, for every hit. None uses the knockback timing.
     knockback_timing: "drawn" draws each melee hit's landing tick from
         `constants.KNOCKBACK_DELAY_SPLIT` and lands projectile and mob hits with no delay.
+        "tracked" draws melee hits the same way and lands projectile and mob hits 2 or 3
+        ticks after the hit (`constants.KNOCKBACK_PROJECTILE_SPLIT`).
         "fixed" uses each seat's client model for every hit, 0 for vanilla and 1 for
         mineflayer (the old rule). None uses `DEFAULT_KNOCKBACK_TIMING`.
     ceiling: height of a flat arena ceiling, or None for an open arena.
@@ -170,7 +177,7 @@ class MoveConfig:
 
     @property
     def tracked(self) -> bool:
-        """Return whether projectile and mob hits draw a landing tick one later than a melee hit's."""
+        """Return whether projectile and mob hits land 2 or 3 ticks after the hit (KNOCKBACK_PROJECTILE_SPLIT)."""
         return self.knockback_timing == "tracked" and self.knockback_delay is None
 
     @property
@@ -258,6 +265,7 @@ class Bodies:
         # Draws of the tick each knockback lands, from their own stream so the fight's other draws stay as they were.
         self.timing_rng = np.random.default_rng([int(seed) & 0xFFFFFFFF, KNOCKBACK_TIMING_STREAM])
         self._landing_cut = np.cumsum(C.KNOCKBACK_DELAY_SPLIT)[:-1]
+        self._projectile_cut = np.cumsum(C.KNOCKBACK_PROJECTILE_SPLIT)[:-1]
         if config.mixed:
             codes = np.array([MODEL_CODES[name] for name in config.models], dtype=np.uint8)
             self.model_codes = np.ascontiguousarray(np.tile(codes, (n, 1)))
@@ -506,10 +514,11 @@ def take_knockback(
             body.pending_any = True
         return
     # Projectile and mob hits come after the players' move of the tick, so they land on the next tick at the earliest.
-    # The drawn timing leaves them there (no further delay), "tracked" adds the melee draw's 0, 1 or 2 ticks (the
-    # velocity packet's trip to the client and back, as for a melee hit), and "fixed" applies each client's own delay.
+    # The drawn timing leaves them there (no further delay), "tracked" lands them 2 or 3 ticks after the hit
+    # (constants.KNOCKBACK_PROJECTILE_SPLIT: the server sends their velocity with the next tick's entity tracker, and
+    # the victim's move reaches the server one or two ticks after that), "fixed" applies each client's own delay.
     if body.cfg.tracked:
-        late = np.searchsorted(body._landing_cut, body.timing_rng.random(len(idx)), side="right")
+        late = 1 + np.searchsorted(body._projectile_cut, body.timing_rng.random(len(idx)), side="right")
         now = late == 0
         sim.vel[idx[now], victim, 0] = hx[now]
         sim.vel[idx[now], victim, 1] = vy[now]
