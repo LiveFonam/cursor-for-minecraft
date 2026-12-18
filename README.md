@@ -133,6 +133,7 @@ It gathered from nothing all the way to a diamond pickaxe and brought it back to
 - [mods/fabric](mods/fabric/README.md): the Fabric mod (mod id `fnn`) that runs the axe fighters inside Minecraft 1.21.11 with `/fnn` commands, and [mods/fabric-mc26.4](mods/fabric-mc26.4/README.md), the same mod for 26.4
 - [simulator notes](docs/simulator-notes.md): how closely the UHC simulator matches real 1.21.11, the default fixes, the opt in timing flags and the C and GPU speed work
 - `bridge/fighter.js` connects a trained fighting network to a Mineflayer bot on a real server.
+- `tools/bt_ratings.py`: Bradley-Terry ratings on an Elo scale with bootstrap intervals from head to head win, loss and draw counts, plain Python.
 - `agents_policy.py` runs a saved fighting network for the agents.
 - [live demo walkthrough](docs/demo-walkthrough.md): the full show, from asking for a diamond pickaxe in plain English to a 1 versus 1.
 - `docs/` also covers the agents' setup and the danger assessor, with a plan for the goal agent.
