@@ -28,12 +28,20 @@ All under `/fnn`, `/fnn help` lists them in game.
 | `/fnn attack [target] [bot\|all]` | No target: what the player looks at |
 | `/fnn follow\|stay\|stop\|dismiss [bot\|all]` | Orders to all bodyguards, one by name, or all of one level |
 | `/fnn stance <stance> [bot\|all]`, `/fnn retreat <health>\|off [bot\|all]` | Stance and retreat health |
+| `/fnn join [name] [easy\|medium\|hard] [stance] [player\|npc]` | A bot joins at your side and is saved: it comes back every time you join. Also `with <player>` (joins the moment that player joins), `after <player> [seconds]`, `skin <account>`, `ping <ms>` and `once` (not saved) |
+| `/fnn leave [name\|all]` | The joined bot leaves and its setup is forgotten |
+| `/fnn join list`, `/fnn join default player\|npc` (operators) | Every saved setup and where it is, and the mode a join uses when it does not say |
+| `/fnn duel <bot name>` | A duel against one of your own joined bots, it guards you again after |
 | `/fnn list`, `/fnn levels` | Your bodyguards, the 3 bots |
 | `/fnn reload` (operators) | Reads `config/fnn.properties` again |
 
 Stances: aggressive attacks hostile mobs and whatever its owner attacks (players who come close only with `aggressive_attacks_players=true`), defensive fights whoever hits its owner or itself, passive never fights, guard holds its spot and defends it. Bodyguards never hurt their owner, each other, or other players' bodyguards (unless `bodyguards_fight_bodyguards=true`). The bots react 150 to 250 ms after they decide and play with a 35 ms ping, both settings.
 
 Settings are in `config/fnn.properties`, written with comments the first time the mod starts. Duel, summon and the orders are for operators by default (`who_can_play`).
+
+A joined bot comes in one of 2 ways. `player`: it is in the tab list, the server list counts it and the game shows its join and leave lines, like a real player. `npc`: none of that, it is still seen and has its skin. Either way it takes no player slot in the sleep vote. The join settings are `join_as`, `join_after_seconds` and `skin_lookup` (looks up a skin by name, off with `false`), and each saved setup is one `join.<name>` line that the commands write and remove.
+
+The join commands build for 26.4 but have only been tested in a live game on 1.21.11 so far.
 
 ## The 3 bots
 
@@ -53,9 +61,9 @@ The shield blocker network `x1-blocker` raises the shield against arrows for all
 | `src/main/java/fnn/Names.java`, `Config.java` | Names (filled from `gradle.properties`) and the settings file |
 | `src/main/java/fnn/bot` | The server side player body, its fake connection, its tick order and the deferred knockback |
 | `src/main/java/fnn/fighter` | The Java port of the bridge's `fighter.js` and `fair_health.js`: the 126 inputs, the actions, ballistics. `Replay.java` checks it against recorded bridge fights |
-| `src/main/java/fnn/fight` | Duels, bodyguards, the network brain (decision clock, reaction delay, ping), the client view built from packets, strategy masks and skill experts |
+| `src/main/java/fnn/fight` | Duels, bodyguards, joined bots (`Joins.java`), the network brain (decision clock, reaction delay, ping), the client view built from packets, strategy masks and skill experts |
 | `src/main/java/fnn/net` | The network forward pass (`PolicyNet`) and its check against PyTorch (`NetCheck`) |
-| `src/main/java/fnn/mixin` | 5 small mixins (connection accessors, a read only packet tap, no advancements for bots and duel players) |
+| `src/main/java/fnn/mixin` | 9 small mixins (connection accessors, a read only packet tap, no advancements for bots and duel players, and for joined bots the tab list, the server list count and the sleep vote) |
 
 To rename the mod, its command or its bots, change the names block in `gradle.properties` and rebuild.
 

@@ -163,20 +163,36 @@ public final class Matches {
     }
 
     public static String duel(ServerPlayer player, fnn.FnnMod.Picked k) {
+        return duel(player, k, null);
+    }
+
+    /** A duel against a new bot, or against one of the player's own bodyguards (lent, given back after the duel) */
+    public static String duel(ServerPlayer player, fnn.FnnMod.Picked k, Bodyguard lent) {
         if (DUELS.containsKey(player.getUUID())) {
             return "You are already in a duel, " + fnn.Names.CMD + " duel stop ends it";
         }
-        if (!bodyguardsOf(player).isEmpty()) {
-            return "Your bodyguards would join in, send them away first with " + fnn.Names.CMD + " dismiss";
+        for (Bodyguard g : bodyguardsOf(player)) {
+            if (g != lent && g.stance != Bodyguard.Stance.PASSIVE) {
+                return "Your bodyguards would join in, send them away first with " + fnn.Names.CMD + " dismiss, or set them passive with "
+                    + fnn.Names.CMD + " stance passive" + (lent != null ? " (or duel " + lent.name() + " alone)" : "");
+            }
         }
-        if (botCount(player.level().getServer()) >= fnn.Config.maxBots) {
+        if (lent == null && botCount(player.level().getServer()) >= fnn.Config.maxBots) {
             return "This world already has " + fnn.Config.maxBots + " bots, the most it allows (max_bots), try again later";
         }
-        Object r = Duel.start(player, k);
+        if (lent != null) {
+            bodyguardsOf(player).remove(lent);  // not a bodyguard while it duels, so it can hurt its owner
+            lent.disengage();
+        }
+        Object r = Duel.start(player, k, lent == null ? null : lent.bot);
         if (r instanceof String why) {
+            if (lent != null) {
+                GUARDS.computeIfAbsent(player.getUUID(), x -> new ArrayList<>()).add(lent);
+            }
             return why;
         }
         Duel d = (Duel) r;
+        d.lent = lent;
         DUELS.put(player.getUUID(), d);
         d.startRound();
         return null;
@@ -203,6 +219,14 @@ public final class Matches {
 
     /** Summons one bodyguard for this player, or returns why not */
     public static String summon(ServerPlayer owner, Models.Level level, Models.Model model, Bodyguard.Stance stance, int pingMs) {
+        Object r = place(owner, level, model, stance, pingMs, null, false);
+        return r instanceof String why ? why : null;
+    }
+
+    /** Places a bodyguard next to its owner and returns it, or returns why not. profile null: a summoned bot (offline
+     *  UUID from the level's name, the old client options), else a joined bot with that name, UUID and skin. */
+    static Object place(ServerPlayer owner, Models.Level level, Models.Model model, Bodyguard.Stance stance, int pingMs,
+                        com.mojang.authlib.GameProfile profile, boolean hidden) {
         if (DUELS.containsKey(owner.getUUID())) {
             return "Finish your duel first, or end it with " + fnn.Names.CMD + " duel stop";
         }
@@ -215,7 +239,7 @@ public final class Matches {
         if (botCount(server) >= fnn.Config.maxBots) {
             return "This world already has " + fnn.Config.maxBots + " bots, the most it allows (max_bots), try again later";
         }
-        String name = freeName(server, level.botName());
+        String name = profile != null ? profile.name() : freeName(server, level.botName());
         int slot = 0;
         while (true) {
             int s = slot;
@@ -226,7 +250,8 @@ public final class Matches {
         }
         double angle = Math.toRadians(owner.getYRot() + 90 + 50 * slot);
         var pos = owner.position().add(-Math.sin(angle) * 1.8, 0, Math.cos(angle) * 1.8);
-        BotPlayer bot = BotPlayer.spawn(server, owner.level(), name, pos, owner.getYRot());
+        BotPlayer bot = profile == null ? BotPlayer.spawn(server, owner.level(), name, pos, owner.getYRot())
+            : BotPlayer.spawn(server, owner.level(), profile, pos, owner.getYRot(), BotPlayer.joinedInfo(hidden), hidden);
         Kit.give(bot);
         Kit.heal(bot);
         boolean regen = owner.level().getGameRules().get(GameRules.NATURAL_HEALTH_REGENERATION);
@@ -234,9 +259,27 @@ public final class Matches {
         g.slot = slot;
         bot.setBrain(g);
         mine.add(g);
-        FnnMod.LOG.info(fnn.Names.TAG + "{} summons {} ({}, {}), stance {}, ping {} ms", owner.getGameProfile().name(), name, level.word(),
-            model.name(), stance.word(), pingMs);
-        return null;
+        FnnMod.LOG.info(fnn.Names.TAG + "{} {} {} ({}, {}), stance {}, ping {} ms", owner.getGameProfile().name(),
+            profile == null ? "summons" : hidden ? "is joined by (npc)" : "is joined by (player)", name, level.word(), model.name(), stance.word(), pingMs);
+        return g;
+    }
+
+    /** A bot leaves now: its duel ends first, a bodyguard is dropped from its owner's list */
+    public static void leave(BotPlayer bot) {
+        for (Duel d : DUELS.values()) {
+            if (d.bot == bot && !d.done()) {
+                d.lent = null;
+                d.finish("the bot left");
+            }
+        }
+        Bodyguard g = bodyguardOf(bot);
+        if (g != null) {
+            List<Bodyguard> mine = GUARDS.get(g.owner.getUUID());
+            if (mine != null) {
+                mine.remove(g);
+            }
+        }
+        bot.remove(Component.literal("left"));
     }
 
     public static List<Bodyguard> bodyguardsOf(ServerPlayer owner) {
@@ -260,6 +303,9 @@ public final class Matches {
     }
 
     public static void dismiss(Bodyguard g) {
+        if (g.joined != null) {
+            Joins.dismissed(g.bot.level().getServer(), g.joined);  // a joined bot sent away leaves for good, like leave
+        }
         List<Bodyguard> mine = GUARDS.get(g.owner.getUUID());
         if (mine != null) {
             mine.remove(g);

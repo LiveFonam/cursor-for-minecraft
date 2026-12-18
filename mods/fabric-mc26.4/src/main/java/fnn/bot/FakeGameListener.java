@@ -31,7 +31,7 @@ public class FakeGameListener extends ServerGamePacketListenerImpl {
             return;  // a bot never idles out
         }
         if (key.equals("multiplayer.disconnect.duplicate_login")) {
-            onDisconnect(new DisconnectionDetails(reason));  // at once, so the real player with this name can join
+            bot.leaveNow(reason);  // at once, so the real player with this name can join
             return;
         }
         bot.remove(reason);  // /kick and the rest: leave on the next tick

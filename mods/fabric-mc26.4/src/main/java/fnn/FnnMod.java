@@ -71,6 +71,7 @@ public class FnnMod implements ModInitializer {
         Config.load();
         CommandRegistrationCallback.EVENT.register((dispatcher, registry, environment) -> register(dispatcher));
         Matches.init();
+        fnn.fight.Joins.init();
         LOG.info(Names.TAG + "{} loaded, {} help lists the commands", Names.MOD_NAME, Names.CMD);
     }
 
@@ -90,6 +91,18 @@ public class FnnMod implements ModInitializer {
                 .executes(c -> summonOptions(c, ""))
                 .then(Commands.argument("options", StringArgument.greedyString()).suggests(SUMMON_WORDS)
                     .executes(c -> summonOptions(c, StringArgument.getString(c, "options")))))
+            .then(Commands.literal("join")
+                .executes(c -> join(c, ""))
+                .then(Commands.literal("list").executes(FnnMod::joinList))
+                .then(Commands.literal("default").requires(ops)
+                    .then(Commands.argument("as", StringArgument.word()).suggests(SuggestLiteralString.suggestLiteral("player", "npc"))
+                        .executes(c -> joinDefault(c, StringArgument.getString(c, "as")))))
+                .then(Commands.argument("options", StringArgument.greedyString()).suggests(JOIN_WORDS)
+                    .executes(c -> join(c, StringArgument.getString(c, "options")))))
+            .then(Commands.literal("leave")
+                .executes(c -> leave(c, "all"))
+                .then(Commands.argument("bot", StringArgument.word()).suggests(JOINED)
+                    .executes(c -> leave(c, StringArgument.getString(c, "bot")))))
             .then(Commands.literal("attack")
                 .executes(c -> attackLookedAt(c, "all"))
                 .then(Commands.literal("look")
@@ -189,6 +202,18 @@ public class FnnMod implements ModInitializer {
         words("easy", "medium", "hard", "bestof", "arena", "reaction", "ping", "stop");
     private static final SuggestionProvider<CommandSourceStack> SUMMON_WORDS =
         words("easy", "medium", "hard", "aggressive", "defensive", "passive", "guard", "ping", "2", "3");
+    private static final SuggestionProvider<CommandSourceStack> JOIN_WORDS =
+        words("easy", "medium", "hard", "aggressive", "defensive", "passive", "guard", "player", "npc", "with", "after", "skin", "ping", "once");
+    /** all and the joined bots the sender may send away */
+    private static final SuggestionProvider<CommandSourceStack> JOINED = ((ServerOnlyCustomSuggestion) (server, c, b) -> {
+        List<String> out = new ArrayList<>(List.of("all"));
+        ServerPlayer p = ((SuggestionContext) c.getSource()).entity() instanceof ServerPlayer sp ? sp : null;
+        boolean op = Commands.hasPermission(CommandPermissionLevels.LEVEL_GAMEMASTERS).test(c.getSource());
+        for (String line : fnn.fight.Joins.list(server, p, op)) {
+            out.add(line.substring(0, line.indexOf(':')));
+        }
+        return SuggestionContext.suggest(out, b);
+    }).toBrigadier();
     private static final SuggestionProvider<CommandSourceStack> STANCES =
         SuggestLiteralString.suggestLiteral("aggressive", "defensive", "passive", "guard");
     /** all, the player's own bodyguards by name, and the level words of the ones they have */
@@ -241,6 +266,11 @@ public class FnnMod implements ModInitializer {
             .append(cmd(r + " follow")).append(plain(", ")).append(cmd(r + " stay")).append(plain(", "))
             .append(cmd(r + " stop")).append(plain(", ")).append(cmd(r + " stance <stance>")).append(plain(", "))
             .append(cmd(r + " retreat <health>")).append(plain(", ")).append(cmd(r + " dismiss")));
+        lines.add(cmd(r + " join [name] [easy|medium|hard] [stance] [player|npc]").append(plain(" a bot joins the world as someone, now, at your side, and again every time you join. ")
+            .append(cmd(r + " join <name> with <player>")).append(plain(" joins the moment that player joins, "))
+            .append(cmd(r + " join <name> after <player> [seconds]")).append(plain(" some seconds after. player: in the tab list with join and leave lines, npc: none of that. "))
+            .append(cmd(r + " leave [name|all]")).append(plain(" sends it away for good, ")).append(cmd(r + " join list")).append(plain(" shows who joins when"))));
+        lines.add(cmd(r + " duel <your bodyguard's name>").append(plain(" duels one of your own bots, it guards you again after")));
         lines.add(cmd(r + " list").append(plain(" your bodyguards, ")).append(cmd(r + " levels")).append(plain(" the 3 bots")));
         lines.add(plain("Duelists get the kit the bots trained with: diamond armor, axe, sword, crossbow, bow, shield, 6 arrows. Nobody dies or drops anything, a round just ends."));
         if (!Config.mayPlay(src)) {
@@ -409,6 +439,17 @@ public class FnnMod implements ModInitializer {
         if (p == null || !allowed(c)) {
             return 0;
         }
+        // the first word may name one of the player's own bodyguards (a joined bot, say): the duel is against it
+        Bodyguard lent = null;
+        String first = options.trim().split(" +")[0];
+        for (Bodyguard g : Matches.bodyguardsOf(p)) {
+            if (!first.isEmpty() && g.name().equalsIgnoreCase(first)) {
+                lent = g;
+            }
+        }
+        if (lent != null) {
+            options = lent.level.word() + " " + options.trim().substring(first.length()).trim();
+        }
         Picked k;
         try {
             k = parse(options, true);
@@ -421,7 +462,7 @@ public class FnnMod implements ModInitializer {
         if (k.arena() && !Config.allowArena) {
             return fail(c, "Building the arena is turned off on this server (allow_arena in config/" + Names.MOD_ID + ".properties), duel without arena");
         }
-        String why = Matches.duel(p, k);
+        String why = Matches.duel(p, k, lent);
         return why != null ? fail(c, why) : 1;
     }
 
@@ -641,6 +682,9 @@ public class FnnMod implements ModInitializer {
                 tell(c.getSource(), plain("  " + g.describe()));
             }
             tell(c.getSource(), plain(bots.size() + " bot" + (bots.size() == 1 ? "" : "s") + " in this world"));
+            for (String line : fnn.fight.Joins.list(c.getSource().getServer(), p, false)) {
+                tell(c.getSource(), plain("  joins: " + line));
+            }
             return mine.size();
         }
         StringBuilder s = new StringBuilder(bots.size() + " bots");
@@ -650,6 +694,64 @@ public class FnnMod implements ModInitializer {
         }
         tell(c.getSource(), Component.literal(s.toString()));
         return bots.size();
+    }
+
+    // ------------------------------------------------------------------ join and leave
+
+    static final String JOIN_USAGE = "/" + Names.COMMAND + " join [name] [easy|medium|hard] [aggressive|defensive|passive|guard] [player|npc] "
+        + "[with <player> | after <player> [seconds]] [skin <account>] [ping <ms>] [once]";
+
+    private static boolean isOperator(CommandSourceStack src) {
+        return Commands.hasPermission(CommandPermissionLevels.LEVEL_GAMEMASTERS).test(src);
+    }
+
+    private static int join(CommandContext<CommandSourceStack> c, String options) {
+        if (!allowed(c)) {
+            return 0;
+        }
+        try {
+            String reply = fnn.fight.Joins.create(c.getSource().getServer(), options, c.getSource().getPlayer(), isOperator(c.getSource()));
+            tell(c.getSource(), Component.literal(reply + ". ").append(cmd(Names.CMD + " join list")).append(plain(", "))
+                .append(cmd(Names.CMD + " leave [name|all]")));
+            return 1;
+        } catch (IllegalArgumentException e) {
+            return fail(c, e.getMessage() + ". Usage: " + JOIN_USAGE);
+        }
+    }
+
+    private static int joinList(CommandContext<CommandSourceStack> c) {
+        List<String> lines = fnn.fight.Joins.list(c.getSource().getServer(), c.getSource().getPlayer(), isOperator(c.getSource()));
+        tell(c.getSource(), Component.literal(lines.isEmpty() ? "No bot is set up to join (" + Names.CMD + " join brings one). New ones join as "
+            + Config.joinAs + "s" : "Bots that join (new ones as " + Config.joinAs + "s, " + Names.CMD + " join default <player|npc> changes that):"));
+        for (String line : lines) {
+            tell(c.getSource(), plain("  " + line));
+        }
+        return lines.size();
+    }
+
+    private static int joinDefault(CommandContext<CommandSourceStack> c, String as) {
+        String w = as.toLowerCase(Locale.ROOT);
+        if (!w.equals("player") && !w.equals("npc")) {
+            return fail(c, "join default takes player or npc");
+        }
+        Config.joinAs = w;
+        Config.setLine("join_as", w);
+        tell(c.getSource(), Component.literal("New joined bots come in as " + (w.equals("npc") ? "npcs (no tab list entry, no join or leave line, no player slot)"
+            : "players (tab list, join and leave lines, a player slot)") + ", saved in config/" + Names.MOD_ID + ".properties"));
+        return 1;
+    }
+
+    private static int leave(CommandContext<CommandSourceStack> c, String which) {
+        if (!allowed(c)) {
+            return 0;
+        }
+        List<String> gone = fnn.fight.Joins.leave(c.getSource().getServer(), which, c.getSource().getPlayer(), isOperator(c.getSource()));
+        if (gone.isEmpty()) {
+            return fail(c, which.equalsIgnoreCase("all") ? "You have no bots set up to join (" + Names.CMD + " join brings one)"
+                : "No joined bot of yours is called " + which + ", " + Names.CMD + " join list shows them");
+        }
+        tell(c.getSource(), Component.literal(String.join(", ", gone) + (gone.size() == 1 ? " leaves" : " leave") + " and will not join again"));
+        return gone.size();
     }
 
     private static int net(CommandContext<CommandSourceStack> c) {

@@ -9,6 +9,8 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.TreeMap;
 import java.util.Properties;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.commands.CommandSourceStack;
@@ -37,6 +39,10 @@ public final class Config {
     public static int aggressivePlayerRadius = 6;
     public static boolean bodyguardsFightBodyguards = false;
     public static int guardRadius = 16;
+    public static String joinAs = "player";
+    public static int joinAfterSeconds = 10;
+    public static boolean skinLookup = true;
+    private static Map<String, String> joins = new TreeMap<>();
 
     private static final String HEADER = """
         # Settings of %s (mod id %s). Delete a line to get its default back, then restart the server or run /%s reload.
@@ -58,6 +64,12 @@ public final class Config {
         # aggressive_player_radius: how close a player has to come for that, in blocks, 2 to 32.
         # bodyguards_fight_bodyguards: true lets a bodyguard fight other players' bodyguards, false never.
         # guard_radius: how far from its spot a guard bodyguard defends, in blocks, 4 to 64.
+        # join_as: how /%3$s join brings a bot in when the command does not say, "player" (in the tab list, with a join
+        #   and leave line, takes a player slot) or "npc" (the same body, but none of those). /%3$s join default <player|npc>
+        #   sets it.
+        # join_after_seconds: the delay of /%3$s join after <player> when no seconds are given, 0 to 3600.
+        # skin_lookup: true looks up the skin of a joined bot's name (or of skin <account>) from Mojang, false never.
+        # join.<name>: a bot set up with /%3$s join, it joins with its player every time they join. /%3$s leave <name> removes it.
         """;
 
     private Config() {
@@ -138,6 +150,19 @@ public final class Config {
         int aggRadius = intIn(p, "aggressive_player_radius", 6, 2, 32, problems);
         boolean guardsFight = bool(p, "bodyguards_fight_bodyguards", false, problems);
         int guardR = intIn(p, "guard_radius", 16, 4, 64, problems);
+        String as = p.getProperty("join_as", "player").trim().toLowerCase(Locale.ROOT);
+        if (!as.equals("player") && !as.equals("npc")) {
+            problems.add("join_as must be player or npc, not " + as);
+            as = "player";
+        }
+        int after = intIn(p, "join_after_seconds", 10, 0, 3600, problems);
+        boolean skins = bool(p, "skin_lookup", true, problems);
+        Map<String, String> js = new TreeMap<>();
+        for (String k : p.stringPropertyNames()) {
+            if (k.startsWith("join.") && k.length() > 5) {
+                js.put(k.substring(5), p.getProperty(k).trim());
+            }
+        }
 
         permissionLevel = perm;
         defaultLevel = level;
@@ -153,6 +178,10 @@ public final class Config {
         aggressivePlayerRadius = aggRadius;
         bodyguardsFightBodyguards = guardsFight;
         guardRadius = guardR;
+        joinAs = as;
+        joinAfterSeconds = after;
+        skinLookup = skins;
+        joins = js;
         if (!Files.exists(f)) {
             write(f, problems);
         }
@@ -210,9 +239,52 @@ public final class Config {
                 w.write("aggressive_player_radius=" + aggressivePlayerRadius + "\n");
                 w.write("bodyguards_fight_bodyguards=" + bodyguardsFightBodyguards + "\n");
                 w.write("guard_radius=" + guardRadius + "\n");
+                w.write("join_as=" + joinAs + "\n");
+                w.write("join_after_seconds=" + joinAfterSeconds + "\n");
+                w.write("skin_lookup=" + skinLookup + "\n");
             }
         } catch (IOException e) {
             problems.add("cannot write " + f + ": " + e.getMessage());
+        }
+    }
+
+    /** The join.<name> lines of the file as read by the last load, by bot name */
+    public static synchronized Map<String, String> joinLines() {
+        return new TreeMap<>(joins);
+    }
+
+    /** Sets one key=value line of the file in place (or appends it), value null removes the line. Comments and the
+     *  other lines stay as they are. */
+    public static synchronized void setLine(String key, String value) {
+        Path f = file();
+        try {
+            List<String> lines = Files.exists(f) ? new ArrayList<>(Files.readAllLines(f, StandardCharsets.UTF_8)) : new ArrayList<>();
+            boolean done = false;
+            for (int i = 0; i < lines.size(); i++) {
+                String l = lines.get(i).trim();
+                if (l.startsWith(key + "=") || l.startsWith(key + " =") || l.startsWith(key + ":")) {
+                    if (done || value == null) {
+                        lines.remove(i--);
+                    } else {
+                        lines.set(i, key + "=" + value);
+                        done = true;
+                    }
+                }
+            }
+            if (!done && value != null) {
+                lines.add(key + "=" + value);
+            }
+            Files.createDirectories(f.getParent());
+            Files.write(f, lines, StandardCharsets.UTF_8);
+            if (key.startsWith("join.")) {
+                if (value == null) {
+                    joins.remove(key.substring(5));
+                } else {
+                    joins.put(key.substring(5), value);
+                }
+            }
+        } catch (IOException e) {
+            FnnMod.LOG.warn(Names.TAG + "could not write {} to {}: {}", key, f, e.getMessage());
         }
     }
 

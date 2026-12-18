@@ -44,6 +44,7 @@ public final class Duel {
 
     final ServerPlayer player;
     final BotPlayer bot;
+    Bodyguard lent;  // the duel is against this bodyguard's bot, given back after
     final NetBrain brain;
     final int bestOf;
     final Kit.Saved saved;
@@ -89,6 +90,11 @@ public final class Duel {
 
     /** Starts a duel, or returns why it cannot start */
     public static Object start(ServerPlayer player, fnn.FnnMod.Picked k) {
+        return start(player, k, null);
+    }
+
+    /** Starts a duel against a new bot, or against this bot already in the world (useBot), or returns why it cannot */
+    public static Object start(ServerPlayer player, fnn.FnnMod.Picked k, BotPlayer useBot) {
         Models.Model model = k.model();
         int bestOf = k.bestOf(), reactionLo = k.reactionLo(), reactionHi = k.reactionHi();
         boolean arena = k.arena();
@@ -117,7 +123,7 @@ public final class Duel {
         }
         double floorY = Math.floor(player.getY());
         Duel duel;
-        String name = Matches.freeName(player.level().getServer(), k.botName());
+        String name = useBot != null ? useBot.getGameProfile().name() : Matches.freeName(player.level().getServer(), k.botName());
         Kit.Saved saved = new Kit.Saved(player);
         List<Object[]> built = new ArrayList<>();
         if (arena) {
@@ -132,7 +138,12 @@ public final class Duel {
         if (!player.gameMode.getGameModeForPlayer().isSurvival()) {
             player.setGameMode(net.minecraft.world.level.GameType.SURVIVAL);  // creative takes no damage, given back at the end
         }
-        BotPlayer bot = BotPlayer.spawn(level.getServer(), level, name, botSpot, yawFacing(botSpot, playerSpot));
+        BotPlayer bot = useBot;
+        if (bot == null) {
+            bot = BotPlayer.spawn(level.getServer(), level, name, botSpot, yawFacing(botSpot, playerSpot));
+        } else {
+            bot.teleportTo(level, botSpot.x, botSpot.y, botSpot.z, Set.of(), yawFacing(botSpot, playerSpot), 0f, true);
+        }
         boolean regen = level.getGameRules().get(GameRules.NATURAL_HEALTH_REGENERATION);
         NetBrain brain = new NetBrain(bot, player, model, regen);
         brain.reactionLo = reactionLo;
@@ -403,7 +414,16 @@ public final class Duel {
             // the arena is back, the player's part waits for their next join
             DuelSaves.write(level.getServer(), player.getUUID(), saved, dimension, List.of());
         }
-        bot.remove(Component.literal("duel over"));
+        if (lent != null && !bot.isRemoved() && bot.isAlive()) {
+            // a joined bodyguard that duelled its owner goes back to guarding them
+            Kit.give(bot);
+            Kit.heal(bot);
+            bot.setBrain(lent);
+            lent.disengage();
+            Matches.GUARDS.computeIfAbsent(lent.owner.getUUID(), x -> new ArrayList<>()).add(lent);
+        } else {
+            bot.remove(Component.literal("duel over"));
+        }
         FnnMod.LOG.info(fnn.Names.TAG + "duel over for {}: {}", player.getGameProfile().name(), text);
     }
 

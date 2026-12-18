@@ -2,6 +2,8 @@ package fnn.bot;
 
 import com.mojang.authlib.GameProfile;
 import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import net.minecraft.core.UUIDUtil;
 import net.minecraft.network.DisconnectionDetails;
 import net.minecraft.network.chat.Component;
@@ -35,18 +37,49 @@ public class BotPlayer extends ServerPlayer {
     private Vec3 pendingVelocity;
     private boolean removing;
 
-    private BotPlayer(MinecraftServer server, ServerLevel level, GameProfile profile) {
-        super(server, level, profile, ClientInformation.createDefault());
+    /** The UUIDs of the bots in the world that joined as npcs: no tab list entry, no join or leave line, no player slot */
+    public static final Set<UUID> HIDDEN = ConcurrentHashMap.newKeySet();
+    /** True while an npc bot joins or leaves, so PlayerListMixin drops the "joined the game" and "left the game" lines */
+    public static boolean muteJoinLeave;
+
+    private boolean hidden;
+
+    private BotPlayer(MinecraftServer server, ServerLevel level, GameProfile profile, ClientInformation info) {
+        super(server, level, profile, info);
     }
 
     /** Spawns a bot at pos, looking along yaw. Offline mode UUID from the name, so nothing is looked up online. */
     public static BotPlayer spawn(MinecraftServer server, ServerLevel level, String name, Vec3 pos, float yaw) {
-        GameProfile profile = new GameProfile(UUIDUtil.createOfflinePlayerUUID(name), name);
-        BotPlayer bot = new BotPlayer(server, level, profile);
+        return spawn(server, level, new GameProfile(UUIDUtil.createOfflinePlayerUUID(name), name), pos, yaw, ClientInformation.createDefault(), false);
+    }
+
+    /** The client options a joined bot reports: every skin layer shown, and listed in the server list unless it is an npc */
+    public static ClientInformation joinedInfo(boolean hidden) {
+        ClientInformation d = ClientInformation.createDefault();
+        return new ClientInformation(d.language(), d.viewDistance(), d.chatVisibility(), d.chatColors(), 0x7F, d.mainHand(),
+            false, !hidden, d.particleStatus());
+    }
+
+    /** Spawns a bot with this profile (its skin travels in the profile's properties). hidden: as an npc. */
+    public static BotPlayer spawn(MinecraftServer server, ServerLevel level, GameProfile profile, Vec3 pos, float yaw, ClientInformation info, boolean hidden) {
+        String name = profile.name();
+        BotPlayer bot = new BotPlayer(server, level, profile, info);
+        bot.hidden = hidden;
         bot.snapTo(pos.x, pos.y, pos.z, yaw, 0f);
         FakeConnection connection = new FakeConnection();
         CommonListenerCookie cookie = new CommonListenerCookie(profile, 0, bot.clientInformation(), false);
-        server.getPlayerList().placeNewPlayer(connection, bot, cookie);
+        if (hidden) {
+            HIDDEN.add(profile.id());
+            muteJoinLeave = true;
+        }
+        try {
+            server.getPlayerList().placeNewPlayer(connection, bot, cookie);
+        } catch (RuntimeException e) {
+            HIDDEN.remove(profile.id());
+            throw e;
+        } finally {
+            muteJoinLeave = false;
+        }
         // Replaces the vanilla listener placeNewPlayer made (its constructor sets bot.connection), no mixin needed,
         // so this mod and Carpet can sit on the same server
         new FakeGameListener(server, connection, bot, cookie);
@@ -185,6 +218,21 @@ public class BotPlayer extends ServerPlayer {
         removing = true;
         brain = null;
         MinecraftServer server = this.level().getServer();
-        server.schedule(new TickTask(server.getTickCount(), () -> this.connection.onDisconnect(new DisconnectionDetails(reason))));
+        server.schedule(new TickTask(server.getTickCount(), () -> leaveNow(reason)));
+    }
+
+    public boolean hidden() {
+        return hidden;
+    }
+
+    /** Leaves the server at once (an npc without the "left the game" line) */
+    void leaveNow(Component reason) {
+        muteJoinLeave = hidden;
+        try {
+            this.connection.onDisconnect(new DisconnectionDetails(reason));
+        } finally {
+            muteJoinLeave = false;
+            HIDDEN.remove(getUUID());
+        }
     }
 }

@@ -66,6 +66,7 @@ public final class Bodyguard implements Brain {
     int retreatTicks;
     int slot;             // its place around the owner while following
     public int engagements;
+    public Joins.Setup joined;  // set for a bot that joined as someone (/<root> join), null for a summoned one
 
     Bodyguard(ServerPlayer owner, BotPlayer bot, Models.Level level, Models.Model model, boolean regen, Stance stance, int pingMs) {
         this.owner = owner;
