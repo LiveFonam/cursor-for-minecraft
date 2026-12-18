@@ -214,6 +214,13 @@ public final class Joins {
             throw new IllegalArgumentException(s.owner + " already has " + mine + " bots set up to join (max_bodyguards_per_player), "
                 + Names.CMD + " leave <name> frees one");
         }
+        // a player bot that would join now into a full world is refused before anything is saved (found in the 26.4 live
+        // test: the refused setup stayed saved, took one of the owner's bodyguard places and a slot at his next join)
+        if (!s.npc && !s.after && server.getPlayerList().getPlayerByName(s.owner) != null
+            && server.getPlayerList().getPlayerCount() >= server.getPlayerList().getMaxPlayers()) {
+            throw new IllegalArgumentException(s.name + " cannot join: the world is full (" + server.getPlayerList().getMaxPlayers()
+                + " players), nothing was saved. As an npc it would not take a slot");
+        }
         SETUPS.put(s.name.toLowerCase(Locale.ROOT), s);
         if (s.keep) {
             Config.setLine("join." + s.name, s.options());
