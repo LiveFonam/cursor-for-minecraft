@@ -28,6 +28,53 @@ const HURT_TICKS = 10
 const FULL_CHARGE = 0.848
 const SHIELD_RAISE_TICKS = 6
 const SHIELD_DISABLE_TICKS = 100
+// On 1.21.1 servers three things about OUR shield did not reach the bridge. Opt in by letter with UHC_SHIELD_FIX
+// (1 = all, unset or 0 = the old code):
+//   c  an axe hit that disables our shield: 1.21.1's set_cooldown carries a numeric itemID, which the old listener
+//      (cooldownGroup or itemId) never matched, so shieldCooldown stayed 0, the policy read its shield as usable and
+//      raised, the bridge re-sent use_item every 4 to 6 ticks (the server refuses it on cooldown) and walked at the
+//      20 per cent using speed for the 100 ticks while every hit landed. Now the id goes through the registry, and our
+//      own entity status 30 is a backstop. The disable also drops mineflayer's use flag (the server already did).
+//   b  our shield blocking a hit: 1.21.1 sends entity status 29 to us and no item.shield.block sound, so
+//      ticksSinceMyBlock never restarted and a blocked enemy swing was read as their whiff.
+//   r  the recorder's flag: mineflayer clears usingHeldItem on EVERY entity_status packet, any entity, any status (29
+//      from a block included), so the 3D recordings showed our shield down right after each block and the shield
+//      statistics built on them were wrong. Kept unless the status is ours and ends a use (9 eat done, 30 disabled).
+// Opt in UHC_DIG=1: a swing that meets no player digs the block under the crosshair while attack stays held, as a
+// real client does (the scripts web_avoid cut webs with the sword and break_pillar axes the block under the enemy's
+// feet, without this a block swing only waved the arm live). Stops when attack is let go.
+const DIG = process.env.UHC_DIG === '1'
+const NO_DIG = new Set(['air', 'cave_air', 'void_air', 'water', 'lava', 'barrier', 'bedrock'])
+// Opt in UHC_DIG_FIX=1 (needs UHC_DIG=1). Without it no live dig reached the server (t and w), and a cut looked done
+// before the server agreed (r):
+//   t  bot.digTime() throws for an enchanted held tool on this mineflayer build (prismarine-item hands the raw
+//      enchantments component to prismarine-block, which wants a list), so bot.dig() rejected before the start
+//      packet and the rejection was swallowed. The fix falls back to the dig time without enchantments, which is
+//      never shorter than the server's (a sword cuts a web in 400 ms, a diamond axe breaks planks in 400 ms).
+//   w  blockAtCursor's raycast only meets collision shapes and a cobweb has none, so it passed through the web and
+//      dug the floor behind or under it (it also returns nothing at a pitch or yaw of exactly 0). The fix casts its
+//      own ray from the eye, walks the cells on it and takes the first cobweb before the first solid block.
+//   r  mineflayer marks the cell air on its own when it sends the finish, even when the server refuses or delays the
+//      break (airborne or in water the server digs 5 times slower), so a cut that did not land looked done and the
+//      mirror would walk the bot into a web that is still there. The fix puts the block back at once and lets the
+//      server's own block update turn it to air (digStats confirmed and websCut count those updates only).
+// Dig errors other than an abort are counted in digStats and the first 3 are printed.
+const DIG_FIX = process.env.UHC_DIG_FIX === '1'
+const DIG_RANGE = 4.5
+const RAY_DIG = new Set(['cobweb'])
+// Opt in UHC_DIG_WEB_HOLD=1 (needs UHC_DIG_FIX=1): a started web cut is seen through, as a player who starts on a web
+// keeps the button down. Until the server says the web is gone, for up to 2.5 s, letting go of attack does not abort
+// the dig, the sword stays in hand and a swing at another block does not start a new dig. Live the web_avoid script
+// held attack for 3 decisions (300 ms) and the bridge aborted the 400 ms cut. A finish the server refuses (the bot
+// in the air) becomes a delayed break that the server completes by itself, about 2 s later in the air, but only
+// while the sword is still in hand: with the bow or axe it took 19 s live.
+const WEB_HOLD = DIG_FIX && process.env.UHC_DIG_WEB_HOLD === '1'
+const WEB_HOLD_MS = 2500
+const SHIELD_FIX = (() => {
+  const v = process.env.UHC_SHIELD_FIX ?? '0'
+  if (v === '0' || v === '') return ''
+  return v === '1' ? 'cbr' : v
+})()
 const CROSSBOW_LOAD_TICKS = 25
 const CROSSBOW_RELOAD_DELAY = 4  // ticks after a shot before loading can start, with the key held or pressed again
 const ATTACKER_SLOWDOWN = 0.6
@@ -582,13 +629,26 @@ class Fighter {
 
     bot.on('physicsTick', () => this.tick())
     bot._client.on('set_cooldown', p => {
-      if (/shield/.test(p.cooldownGroup ?? p.itemId ?? '') && p.cooldownTicks > 0) {
-        this.shieldCooldown = p.cooldownTicks
-        this.shieldUp = false
-        this.ticksSinceDisabled = 0
-        this.events.myShieldBroken++
-      }
+      let group = p.cooldownGroup ?? p.itemId ?? ''
+      if (SHIELD_FIX.includes('c') && group === '' && typeof p.itemID === 'number') group = bot.registry.items[p.itemID]?.name ?? ''
+      if (/shield/.test(group) && p.cooldownTicks > 0) this.ownShieldDisabled(p.cooldownTicks)
     })
+    if (SHIELD_FIX.includes('c') || SHIELD_FIX.includes('b')) {
+      bot._client.on('entity_status', p => {
+        if (!bot.entity || p.entityId !== bot.entity.id) return
+        if (p.entityStatus === 30 && SHIELD_FIX.includes('c')) this.ownShieldDisabled(SHIELD_DISABLE_TICKS)
+        if (p.entityStatus === 29 && SHIELD_FIX.includes('b')) this.ticksSinceMyBlock = 0
+      })
+    }
+    if (SHIELD_FIX.includes('r')) {
+      // mineflayer's own entity_status listener (inventory plugin) runs first and clears the flag, put it back
+      let keep = false
+      bot._client.prependListener('entity_status', p => {
+        const mine = bot.entity && p.entityId === bot.entity.id
+        keep = bot.usingHeldItem && !(mine && (p.entityStatus === 9 || p.entityStatus === 30))
+      })
+      bot._client.on('entity_status', () => { if (keep) bot.usingHeldItem = true; keep = false })
+    }
     bot.on('entityHurt', e => {
       if (e === bot.entity) {
         this.ticksSinceHurt = 0
@@ -732,6 +792,19 @@ class Fighter {
     const s = this.myShots.get(id)
     if (!s) return arrowDamage(CROSSBOW_SPEED, 0, true)
     return arrowDamage(s.speed, Math.min(s.age, SHOT_MISS_TICKS), s.full)
+  }
+
+  // Our shield went on cooldown (an axe hit): the server has dropped the use, so the bridge drops it too. One disable
+  // is counted once, whichever of the cooldown packet and entity status 30 comes first.
+  ownShieldDisabled (ticks) {
+    const fresh = !(this.shieldCooldown > 0 && this.ticksSinceDisabled <= 2)
+    this.shieldCooldown = Math.max(this.shieldCooldown, ticks)
+    this.shieldUp = false
+    if (SHIELD_FIX.includes('c')) { this.shieldTicks = 0; this.bot.usingHeldItem = false }
+    if (fresh) {
+      this.ticksSinceDisabled = 0
+      this.events.myShieldBroken++
+    }
   }
 
   ownHandActive () {
@@ -1364,12 +1437,18 @@ class Fighter {
     bot.look(yaw, pitch, true)
 
     const wanted = WEAPON_HEAD[slot]
-    if (wanted !== 'keep' && bot.quickBarSlot !== SLOT_OF[wanted]) this.selectSlot(SLOT_OF[wanted])
+    const webHold = WEB_HOLD && this.webHolding()
+    if (wanted !== 'keep' && bot.quickBarSlot !== SLOT_OF[wanted] && !webHold) this.selectSlot(SLOT_OF[wanted])
 
     // Swing first, which only works with the shield down, then handle the use button
     if (attack > 0 && !this.shieldUp && !this.charging && !this.drawing) {
       this.swing()
       if (attack === 2) this.secondClick = true
+    }
+    if (DIG && this.digKey && !(attack > 0) && !webHold) {
+      // attack let go: stop the dig (a held decision or two keeps it, the network does not press every tick)
+      this.digHeld = (this.digHeld ?? 0) - 1
+      if (this.digHeld <= 0) { try { bot.stopDigging() } catch (e) {} ; this.digKey = null }
     }
     const held = this.weapon()
     if (held === 'crossbow') this.useCrossbow(use === 1)
@@ -1507,6 +1586,111 @@ class Fighter {
     }
   }
 
+  // UHC_DIG: a swing that met no player digs the block under the crosshair (see DIG at the top)
+  digCursor () {
+    const bot = this.bot
+    const b = DIG_FIX ? this.digTarget() : bot.blockAtCursor(4.5)
+    if (!b || NO_DIG.has(b.name)) return
+    const key = `${b.position.x},${b.position.y},${b.position.z}`
+    if (WEB_HOLD && this.webHolding() && key !== this.webHold.key) return
+    this.digHeld = 2
+    if (this.digKey === key) return
+    if (this.digKey) { try { bot.stopDigging() } catch (e) {} }
+    this.digKey = key
+    this.events.digs = (this.events.digs ?? 0) + 1
+    if (!DIG_FIX) {
+      bot.dig(b, 'ignore').then(() => { this.events.dug = (this.events.dug ?? 0) + 1 }, () => {})
+        .finally(() => { if (this.digKey === key) this.digKey = null })
+      return
+    }
+    if (!this.digStats) this.digStats = { starts: 0, done: 0, confirmed: 0, webs: 0, websCut: 0, aborted: 0, errors: 0, plainTime: 0 }
+    const st = this.digStats
+    this.fixDigTime()
+    const web = b.name === 'cobweb'
+    st.starts++
+    if (web) st.webs++
+    const pos = b.position.clone()
+    const was = b.stateId
+    if (web && WEB_HOLD) this.webHold = { key, pos, until: Date.now() + WEB_HOLD_MS }
+    bot.dig(b, 'ignore').then(() => {
+      this.events.dug = (this.events.dug ?? 0) + 1
+      st.done++
+      // (r) the block back until the server's own update says air
+      try { if (bot.blockAt(pos)?.type === 0) bot._updateBlockState(pos, was) } catch (e) {}
+      const ev = `blockUpdate:${pos}`
+      const gone = (o, n) => {
+        if (!n) { bot.removeListener(ev, gone); return }
+        if (n.type !== 0) return
+        bot.removeListener(ev, gone)
+        st.confirmed++
+        if (web) st.websCut++
+      }
+      bot.on(ev, gone)
+      setTimeout(() => bot.removeListener(ev, gone), 10000)
+    }, err => {
+      if (this.webHold?.key === key) this.webHold = null
+      const msg = String(err?.message ?? err)
+      if (/abort/i.test(msg)) { st.aborted++; return }
+      st.errors++
+      if (st.errors <= 3) console.log('dig error #%d on %s at %s: %s', st.errors, b.name, key, msg)
+    }).finally(() => { if (this.digKey === key) this.digKey = null })
+  }
+
+  // UHC_DIG_WEB_HOLD: a web cut started, the web still there as far as the server has said, inside the hold window
+  webHolding () {
+    const h = this.webHold
+    if (!h || Date.now() >= h.until) return false
+    return this.bot.blockAt(h.pos)?.name === 'cobweb'
+  }
+
+  // UHC_DIG_FIX (t): once per bot, a dig time that survives an unreadable enchantment list
+  fixDigTime () {
+    const bot = this.bot
+    if (bot._digTimeFixed) return
+    bot._digTimeFixed = true
+    const orig = bot.digTime
+    const st = this.digStats
+    bot.digTime = block => {
+      try { return orig(block) } catch (e) {
+        st.plainTime++
+        const eyeBlock = bot._getBlockAtEyeLevel?.()
+        return block.digTime(bot.heldItem ? bot.heldItem.type : null, bot.game?.gameMode === 'creative',
+          ['water', 'flowing_water'].includes(eyeBlock?.name), !bot.entity.onGround, [], bot.entity.effects)
+      }
+    }
+  }
+
+  // UHC_DIG_FIX (w): the block a swing digs. Its own ray from the eye along the view (blockAtCursor's eye and its
+  // pitch 0 and yaw 0 gaps are not used): the first cobweb in a cell on the ray before the first block with a
+  // collision shape, else that block, within DIG_RANGE.
+  digTarget () {
+    const bot = this.bot
+    const ent = bot.entity
+    if (!ent?.position || !bot.world) return null
+    const eye = ent.position.offset(0, bot.getControlState?.('sneak') ? SNEAK_EYE : EYE, 0)
+    const cp = Math.cos(ent.pitch)
+    const dir = new Vec3(-Math.sin(ent.yaw) * cp, Math.sin(ent.pitch), -Math.cos(ent.yaw) * cp)
+    let hit = null
+    try { hit = bot.world.raycast(eye, dir, DIG_RANGE) } catch (e) { hit = null }
+    const limit = hit?.intersect ? eye.distanceTo(hit.intersect) : DIG_RANGE
+    // walk the cells the ray crosses, nearest first, up to the solid hit
+    let x = Math.floor(eye.x); let y = Math.floor(eye.y); let z = Math.floor(eye.z)
+    const sx = Math.sign(dir.x); const sy = Math.sign(dir.y); const sz = Math.sign(dir.z)
+    const dx = sx ? 1 / Math.abs(dir.x) : Infinity
+    const dy = sy ? 1 / Math.abs(dir.y) : Infinity
+    const dz = sz ? 1 / Math.abs(dir.z) : Infinity
+    let tx = sx > 0 ? (x + 1 - eye.x) * dx : sx < 0 ? (eye.x - x) * dx : Infinity
+    let ty = sy > 0 ? (y + 1 - eye.y) * dy : sy < 0 ? (eye.y - y) * dy : Infinity
+    let tz = sz > 0 ? (z + 1 - eye.z) * dz : sz < 0 ? (eye.z - z) * dz : Infinity
+    let t = 0
+    for (let i = 0; i < 24 && t <= limit; i++) {
+      const b = bot.blockAt(new Vec3(x, y, z))
+      if (b && RAY_DIG.has(b.name)) return b
+      if (tx <= ty && tx <= tz) { x += sx; t = tx; tx += dx } else if (ty <= tz) { y += sy; t = ty; ty += dy } else { z += sz; t = tz; tz += dz }
+    }
+    return hit
+  }
+
   // A swing at the crosshair: a hit only when the view ray meets the enemy within reach with nothing between
   swing () {
     const bot = this.bot
@@ -1540,6 +1724,7 @@ class Fighter {
       }
     } else {
       bot.swingArm()
+      if (DIG) this.digCursor()
     }
     this.ticksSinceSwing = 0
   }
