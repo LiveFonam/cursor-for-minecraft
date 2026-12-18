@@ -2,19 +2,60 @@
 
 AI agents that play Minecraft with you and against you.
 
+## Play it in your own world
+
+The trained axe fighters come as a Fabric mod. It works the same on Windows, macOS and Linux, in single player or on a server, and it needs no Python, no Node and no account. The fighters' networks are inside the mod's jar, so the jar and Fabric API are all you add.
+
+1. Install the Fabric Loader for Minecraft Java Edition 1.21.11 with the [official Fabric installer](https://fabricmc.net/use/installer/). On Windows, take the `.exe`. On macOS and Linux, take the universal `.jar`. Choose Client, Minecraft version 1.21.11 and the latest loader, then Install. For Minecraft 26.4, choose 26.4 instead.
+2. Download [Fabric API](https://modrinth.com/mod/fabric-api) for the same Minecraft version. The mod was tested with Fabric API 0.141.7+1.21.11 and 0.169.4+26.4, and newer builds for that version should work too.
+3. Download the mod from the [release page](../../releases/tag/weights-v1): `fighting-neural-networks-0.1.0+mc1.21.11.jar` for 1.21.11, or `fighting-neural-networks-0.1.0+mc26.4.jar` for 26.4.
+4. Put both jars in your `mods` folder, and make the folder if it is not there yet.
+   - Windows: `%APPDATA%\.minecraft\mods` (paste it in the File Explorer address bar or in Win+R)
+   - macOS: `~/Library/Application Support/minecraft/mods`
+   - Linux: `~/.minecraft/mods`
+5. Open the Minecraft Launcher, pick the `fabric-loader-1.21.11` profile (or the 26.4 one) and press Play.
+6. Make a world with Allow Cheats on, or open your world to LAN with cheats on, and try these in chat.
+
+| Command | What it does |
+|---|---|
+| `/fnn duel hard bestof 3 arena` | A best of 3 against the hardest fighter in a 31 by 31 arena, and every block is put back afterwards. `easy` and `medium` are the other levels |
+| `/fnn duel stop` | Ends the duel and gives your things back |
+| `/fnn join` | A fighter joins at your side as a player, in the tab list, and comes back every time you join. Add `npc` to have it join without the tab list and join message |
+| `/fnn join Ally hard defensive npc` | The same with a name, a level and a stance of your choice |
+| `/fnn leave all` | The joined fighters leave and are forgotten |
+| `/fnn summon medium aggressive 2` | 2 bodyguards that fight hostile mobs and what you attack |
+| `/fnn levels`, `/fnn help` | The 3 fighters, and every command |
+
+On a server, put both jars in the `mods` folder of a Fabric server for the same version (the Fabric installer has a Server tab) and restart it. Players need nothing installed. Duels, bodyguards and orders are for operators by default, so give them `/op <name>`, or change `who_can_play` in `config/fnn.properties`. Every command and setting is in the [mod's README](mods/fabric/README.md).
+
 ## Play against the bot
 
-You need Minecraft Java Edition 1.21.11, Node 22 or newer, Java 21 or newer and Python 3, on macOS or Linux. On Windows, run it inside WSL (Windows Subsystem for Linux).
+This is the best of 3 against the UHC (Ultra Hardcore) fighter on a small server of its own. You need Minecraft Java Edition 1.21.11, Node 22 or newer, Java 21 or newer and Python 3.
 
 ```sh
 git clone https://github.com/LiveFonam/cursor-for-minecraft
 cd cursor-for-minecraft
+```
+
+Without git, use Code, then Download ZIP on this page, unzip it and open that folder in a terminal. Then start it.
+
+On Windows, in Command Prompt or PowerShell, with no WSL needed:
+
+```bat
+.\play.bat <your Minecraft name>
+```
+
+`play.bat` runs `play.ps1`, and `powershell -ExecutionPolicy Bypass -File play.ps1 <your Minecraft name>` does the same. If no Java 21 is installed, it uses the Java that the Minecraft Launcher installs.
+
+On macOS or Linux:
+
+```sh
 ./play.sh <your Minecraft name>
 ```
 
 The first run installs what it needs inside this folder, downloads a Paper server and asks you to accept the [Minecraft End User License Agreement (EULA)](https://aka.ms/MinecraftEULA). When it is ready, open Minecraft 1.21.11, choose Multiplayer, then Direct Connection, and join `localhost:25570`. Type `go` in chat to start a best of 3. Type `go` again for a rematch, and press Ctrl-C in the terminal to stop.
 
-While you fight, <http://127.0.0.1:8770> shows the fighter's neurons live.
+On macOS and Linux, <http://127.0.0.1:8770> shows the fighter's neurons live while you fight. That page is not on Windows yet, and the fight there is the same.
 
 To fight an earlier version from its training, add `early`, `middle` or `late` to the command. See [the training stages](weights/training_stages/README.md).
 

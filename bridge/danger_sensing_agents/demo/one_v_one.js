@@ -178,9 +178,10 @@ async function startServer (opts) {
   fs.chmodSync(properties, 0o600)
   const logFile = path.join(opts.dir, 'server.log')
   const out = fs.openSync(logFile, 'w')
-  // its own process group, so Ctrl-C reaches this script first and the fight is closed before the server goes
+  // its own process group, so Ctrl-C reaches this script first and the fight is closed before the server goes.
+  // windowsHide keeps Windows from opening a console window for it
   const child = spawn(opts.java, ['-Xms512M', `-Xmx${opts.memory}`, '-jar', opts.paper, '--nogui'],
-    { cwd: opts.dir, stdio: ['ignore', out, out], detached: true })
+    { cwd: opts.dir, stdio: ['ignore', out, out], detached: true, windowsHide: true })
   fs.closeSync(out)
   const server = { child, pidFile, logFile, password, exited: false }
   child.once('exit', () => { server.exited = true })
