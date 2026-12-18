@@ -78,6 +78,23 @@ const ITEM_HEAD = 11
 // Block and cobweb placement, the simulator's numbers (kernel.c REACH and USE_COOLDOWN).
 const PLACE_REACH = 4.5
 const PLACE_COOLDOWN = 4
+// 2 of our own status inputs never matched the simulator. UHC_ABSORB_FIX picks the parts by letter, 1 = both (ae),
+// unset or 0 = the old inputs (default).
+//   a  self_absorption: mineflayer 4.39 tracks no absorption (absorptionAmount and absorptionHealth are set nowhere),
+//      so the report sent 0 on every decision, right after our own golden apple too, where the simulator shows 4.
+//      The server sends it as our player's player_absorption metadata (index 15 on 1.21.1, 17 on 1.21.11), read
+//      here by its name in the registry.
+//   e  self_regeneration and self_absorption_time: mineflayer keeps an effect's duration as the server first sent
+//      it, so they stayed at 100 and 2400 until the effect ended. The simulator counts them down, and so does this,
+//      from the tick the effect packet came.
+const ABSORB_FIX = (() => {
+  const v = process.env.UHC_ABSORB_FIX ?? '0'
+  return v === '1' ? 'ae' : v === '0' ? '' : v
+})()
+// UHC_ENEMY_VEL_FIX=1: send the enemy's real motion (EnemyView.vel, its 3 tick average) as enemy_vel and
+// enemy_last_move. Before it both read EnemyView.lastMove, which is never set, so every live decision saw the enemy
+// standing still. Unset or 0 = the old zero inputs.
+const ENEMY_VEL_FIX = process.env.UHC_ENEMY_VEL_FIX === '1'
 // prismarine-world raycast faces: 0 bottom, 1 top, 2 north, 3 south, 4 west, 5 east.
 const FACE_VECTORS = [new Vec3(0, -1, 0), new Vec3(0, 1, 0), new Vec3(0, 0, -1), new Vec3(0, 0, 1), new Vec3(-1, 0, 0), new Vec3(1, 0, 0)]
 
@@ -129,6 +146,14 @@ class UhcFighter extends Fighter {
 
     bot.on('entitySwingArm', e => { if (e && e === this.enemy.entity()) this.ticksSinceEnemySwing = 0 })
     bot.on('physicsTick', () => this.uhcTick())
+    // When each of our own effects arrived, for the count down (ABSORB_FIX e)
+    this.statusTicks = 0
+    this.effectGot = new Map()
+    if (ABSORB_FIX.includes('e')) {
+      bot._client.on('entity_effect', p => {
+        if (bot.entity && p.entityId === bot.entity.id) this.effectGot.set(p.effectId, { tick: this.statusTicks, duration: p.duration })
+      })
+    }
     bot.on('blockUpdate', (before, after) => {
       if (!after) return
       const p = after.position
@@ -156,6 +181,7 @@ class UhcFighter extends Fighter {
 
   // Counters that move by ticks, kept beside Fighter's own so neither has to know about the other.
   uhcTick () {
+    this.statusTicks++
     this.ticksSinceEnemySwing++
     this.heldSince++
     if (this.pearlCooldown > 0) this.pearlCooldown--
@@ -261,12 +287,22 @@ class UhcFighter extends Fighter {
     for (const value of Object.values(effects)) {
       const id = value?.id ?? value?.effectId
       const label = this.bot.registry?.effects?.[id]?.name
-      if (label === name) return value.duration ?? 0
+      if (label === name) {
+        const full = value.duration ?? 0
+        const got = ABSORB_FIX.includes('e') && full > 0 ? this.effectGot.get(id) : null
+        return got && got.duration === full ? Math.max(full - (this.statusTicks - got.tick), 0) : full
+      }
     }
     return 0
   }
 
   absorptionHealth () {
+    if (ABSORB_FIX.includes('a')) {
+      const keys = this.bot.registry?.entitiesByName?.player?.metadataKeys
+      const at = keys ? keys.indexOf('player_absorption') : -1
+      const value = at >= 0 ? this.bot.entity?.metadata?.[at] : undefined
+      if (typeof value === 'number') return value
+    }
     return this.bot.entity?.absorptionAmount ?? this.bot.absorptionHealth ?? 0
   }
 
@@ -295,7 +331,7 @@ class UhcFighter extends Fighter {
       self_on_ground: !!me.onGround,
       self_health: bot.health ?? MAX_HEALTH,
       enemy_pos: vec(enemy?.position ?? feet),
-      enemy_vel: vec(this.enemy.lastMove ?? { x: 0, y: 0, z: 0 }),
+      enemy_vel: vec((ENEMY_VEL_FIX ? this.enemy.vel : this.enemy.lastMove) ?? { x: 0, y: 0, z: 0 }),
       enemy_yaw: simYaw(enemy?.yaw ?? 0),
       enemy_pitch: simPitch(enemy?.pitch ?? 0),
       enemy_on_ground: !this.enemy.airborne(),
@@ -350,7 +386,7 @@ class UhcFighter extends Fighter {
       out[`${who}_draw_ticks`] = mine ? (this.drawTicks ?? 0) : (this.enemy.rangedUse() ? 10 : 0)
       out[`${who}_load_ticks`] = mine ? (this.loadTicks ?? 0) : 0
       out[`${who}_loaded`] = mine ? !!this.loaded : this.enemy.crossbowLoaded()
-      out[`${who}_last_move`] = mine ? vec(this.lastMove) : vec(this.enemy.lastMove)
+      out[`${who}_last_move`] = mine ? vec(this.lastMove) : (ENEMY_VEL_FIX ? vec(this.enemy.vel ?? { x: 0, y: 0, z: 0 }) : vec(this.enemy.lastMove))
       out[`${who}_fall`] = mine ? (this.fall ?? 0) : 0
       out[`${who}_use_ticks`] = mine ? this.itemUseTicks : (this.enemy.handActive() ? USE_DURATION / 2 : 0)
       out[`${who}_pearl_in_flight`] = mine ? this.pearlFlying : this.enemyPearlFlying
